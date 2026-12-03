@@ -1,0 +1,9 @@
+.git
+.env
+.env.*
+**/node_modules
+web/dist
+web/public/engine.wasm
+web/public/wasm_exec.js
+bin
+.claude

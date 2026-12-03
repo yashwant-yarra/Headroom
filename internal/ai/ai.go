@@ -1,0 +1,162 @@
+// Package ai asks Claude to explain a simulated bottleneck and propose fixes
+// as structured changes the browser can apply to the graph.
+package ai
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
+
+	"github.com/yashwant-yarra/Headroom/engine"
+)
+
+const model = "claude-opus-5-5"
+
+type Input struct {
+	Graph  engine.Graph   `json:"graph"`
+	RPS    float64        `json:"rps"`              // traffic the visitor is running
+	Live   *engine.State  `json:"live,omitempty"`   // latest live-preview snapshot
+	Report *engine.Report `json:"report,omitempty"` // latest load test, preferred over Live
+}
+
+type Change struct {
+	Op     string  `json:"op"` // set_param | insert_between
+	NodeID string  `json:"nodeId"`
+	Field  string  `json:"field"`
+	Value  float64 `json:"value"`
+	Kind   string  `json:"kind"`
+	Label  string  `json:"label"`
+	From   string  `json:"from"`
+	To     string  `json:"to"`
+}
+
+type Fix struct {
+	Title   string   `json:"title"`
+	Why     string   `json:"why"`
+	Changes []Change `json:"changes"`
+}
+
+type Advice struct {
+	Summary          string `json:"summary"`
+	BottleneckNodeID string `json:"bottleneckNodeId"`
+	Fixes            []Fix  `json:"fixes"`
+}
+
+// ErrRefused means the model declined; the caller should show a plain message.
+var ErrRefused = errors.New("the AI declined to analyze this design")
+
+const system = `You are a senior infrastructure engineer reviewing a system design that a visitor drew in a load simulator.
+You get the graph, the traffic they ran, and simulation results. Explain what broke and how to fix it, grounded in the numbers.
+
+How the simulator works (reason with these rules, not general intuition):
+- capacity is requests/second per replica; a node's total capacity = capacity x replicas. Utilization = arriving rps / total capacity.
+- Above 100% utilization a node buffers requests (maxBacklog, default 1 second of capacity); once the buffer is full it drops requests, which become errors.
+- Latency at a node = latencyMs / (1 - utilization), capped at 20x, plus time spent waiting in the buffer.
+- users, load balancers and queues split traffic evenly across their outgoing edges. Servers, caches and databases send every request to each outgoing edge (calls).
+- A cache answers hitRate of requests itself and forwards the rest.
+- A queue accepts bursts into a large buffer and drains at its capacity: it trades errors for delay.
+
+Write for a curious engineer, in plain sentences, no headings or markdown. The summary is 2-4 sentences: name the bottleneck, say at what traffic it saturates and why, and what the visitor would see.
+Return 1-3 fixes, most effective first. Each fix's changes must be concrete and valid for this graph:
+- set_param: nodeId of an existing node, field one of capacity, replicas, latencyMs, hitRate, maxBacklog, and the new value. Use replicas for horizontal scaling.
+- insert_between: put a new node of kind (loadbalancer, server, cache, database, queue) with a short label on the existing edge from -> to.
+Size each fix with the rules above so the bottleneck stays under 85% utilization at the peak traffic tested, and check it does not just move the bottleneck to the next node; if it does, include that change too.
+Fill unused fields with "" or 0. bottleneckNodeId is "" only if nothing is under strain.`
+
+var schema = map[string]any{
+	"type":                 "object",
+	"additionalProperties": false,
+	"required":             []string{"summary", "bottleneckNodeId", "fixes"},
+	"properties": map[string]any{
+		"summary":          map[string]any{"type": "string"},
+		"bottleneckNodeId": map[string]any{"type": "string"},
+		"fixes": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"required":             []string{"title", "why", "changes"},
+				"properties": map[string]any{
+					"title": map[string]any{"type": "string"},
+					"why":   map[string]any{"type": "string"},
+					"changes": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type":                 "object",
+							"additionalProperties": false,
+							"required":             []string{"op", "nodeId", "field", "value", "kind", "label", "from", "to"},
+							"properties": map[string]any{
+								"op":     map[string]any{"type": "string", "enum": []string{"set_param", "insert_between"}},
+								"nodeId": map[string]any{"type": "string"},
+								"field":  map[string]any{"type": "string", "enum": []string{"capacity", "replicas", "latencyMs", "hitRate", "maxBacklog", ""}},
+								"value":  map[string]any{"type": "number"},
+								"kind":   map[string]any{"type": "string", "enum": []string{"loadbalancer", "server", "cache", "database", "queue", ""}},
+								"label":  map[string]any{"type": "string"},
+								"from":   map[string]any{"type": "string"},
+								"to":     map[string]any{"type": "string"},
+							},
+						},
+					},
+				},
+			},
+		},
+	},
+}
+
+// trimReport keeps the prompt small: ~30 evenly spaced samples tell the story.
+func trimReport(r *engine.Report) *engine.Report {
+	if r == nil || len(r.Series) <= 30 {
+		return r
+	}
+	c := *r
+	stride := len(r.Series) / 30
+	c.Series = nil
+	for i := 0; i < len(r.Series); i += stride {
+		c.Series = append(c.Series, r.Series[i])
+	}
+	return &c
+}
+
+// Analyze calls Claude with apiKey. Callers choose the key (owner's or visitor's).
+func Analyze(ctx context.Context, apiKey string, in Input) (Advice, error) {
+	in.Report = trimReport(in.Report)
+	payload, err := json.Marshal(in)
+	if err != nil {
+		return Advice{}, err
+	}
+	client := anthropic.NewClient(option.WithAPIKey(apiKey))
+	resp, err := client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
+		Model:     model,
+		MaxTokens: 16000,
+		System:    []anthropic.BetaTextBlockParam{{Text: system}},
+		Messages: []anthropic.BetaMessageParam{
+			anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock("Here is the design and what happened under load:\n" + string(payload))),
+		},
+		OutputConfig: anthropic.BetaOutputConfigParam{
+			Effort: anthropic.BetaOutputConfigEffortMedium,
+			Format: anthropic.BetaJSONOutputFormatParam{Schema: schema},
+		},
+		Fallbacks: anthropic.BetaFallbacksParamOfDefault(),
+		Betas:     []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01},
+	})
+	if err != nil {
+		return Advice{}, err
+	}
+	if resp.StopReason == anthropic.BetaStopReasonRefusal {
+		return Advice{}, ErrRefused
+	}
+	for _, b := range resp.Content {
+		if t, ok := b.AsAny().(anthropic.BetaTextBlock); ok {
+			var a Advice
+			if err := json.Unmarshal([]byte(t.Text), &a); err != nil {
+				return Advice{}, fmt.Errorf("could not read the AI's answer: %w", err)
+			}
+			return a, nil
+		}
+	}
+	return Advice{}, fmt.Errorf("the AI returned no answer (stop reason %s)", resp.StopReason)
+}

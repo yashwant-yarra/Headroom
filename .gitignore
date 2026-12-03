@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+node_modules/
+web/dist/
+web/public/engine.wasm
+web/public/wasm_exec.js
+cmd/server/dist/
+/bin/
+*.test
+.claude/settings.local.json
+# AI assistant files stay local; never in the public repo
+CLAUDE.md
+AGENTS.md
+.claude/
+docs/superpowers/
