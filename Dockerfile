@@ -11,7 +11,7 @@ RUN GOOS=js GOARCH=wasm go build -ldflags="-s -w" -o /out/engine.wasm ./cmd/wasm
  && CGO_ENABLED=0 go build -ldflags="-s -w" -o /out/server ./cmd/server
 
 # Web: Vite build with the engine copied into public/.
-FROM node:26-alpine AS web
+FROM node:26-slim AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
