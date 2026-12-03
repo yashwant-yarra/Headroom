@@ -209,7 +209,7 @@ type TestOut struct {
 
 type FixIn struct {
 	Link    string      `json:"link" jsonschema:"the Headroom share link to change"`
-	Changes []ai.Change `json:"changes" jsonschema:"op set_param: nodeId, field (capacity, replicas, latencyMs, hitRate or maxBacklog), value. op insert_between: kind (loadbalancer, server, cache, database or queue), label, from, to of an existing edge. Fill unused fields with empty strings or 0."`
+	Changes []ai.Change `json:"changes" jsonschema:"op set_param: nodeId, field (capacity, replicas, latencyMs, hitRate or maxBacklog), value. op insert_between: kind (loadbalancer, gateway, ratelimiter, server, cache, cdn, queue, database, search or storage), label, from, to of an existing edge. Fill unused fields with empty strings or 0."`
 	Profile *ProfileIn  `json:"profile,omitempty" jsonschema:"the same traffic you tested before; omit for the default ramp"`
 }
 

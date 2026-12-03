@@ -1,5 +1,7 @@
 // Types mirror engine/*.go JSON tags; the Go engine is the single source of truth.
-export type Kind = 'client' | 'loadbalancer' | 'server' | 'cache' | 'database' | 'queue'
+export type Kind =
+  | 'client' | 'loadbalancer' | 'server' | 'cache' | 'database' | 'queue'
+  | 'cdn' | 'gateway' | 'ratelimiter' | 'search' | 'storage' | 'external'
 
 export type NodeParams = {
   kind: Kind
@@ -47,7 +49,7 @@ export function loadEngine() {
     document.head.appendChild(s)
   }).then(async () => {
     const go = new window.Go()
-    const { instance } = await WebAssembly.instantiateStreaming(fetch('/engine.wasm'), go.importObject)
+    const { instance } = await WebAssembly.instantiateStreaming(fetch('/engine.wasm', { cache: 'no-cache' }), go.importObject) // revalidate so a deploy never pairs new UI with an old engine
     void go.run(instance)
     return JSON.parse(window.simCatalog())
   })

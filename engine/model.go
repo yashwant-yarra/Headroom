@@ -17,6 +17,12 @@ const (
 	Cache        Kind = "cache"
 	Database     Kind = "database"
 	Queue        Kind = "queue"
+	CDN          Kind = "cdn"
+	Gateway      Kind = "gateway"
+	RateLimiter  Kind = "ratelimiter"
+	Search       Kind = "search"
+	Storage      Kind = "storage"
+	External     Kind = "external"
 )
 
 type Node struct {
@@ -27,7 +33,7 @@ type Node struct {
 	Capacity   float64 `json:"capacity,omitempty"`   // rps one replica can serve (queue: drain rate)
 	Replicas   int     `json:"replicas,omitempty"`   // 0 means 1
 	LatencyMs  float64 `json:"latencyMs,omitempty"`  // service time when idle
-	HitRate    float64 `json:"hitRate,omitempty"`    // cache: fraction answered without going downstream
+	HitRate    float64 `json:"hitRate,omitempty"`    // cache and CDN: fraction answered without going downstream
 	MaxBacklog float64 `json:"maxBacklog,omitempty"` // requests buffered before dropping; 0 means 1s of capacity
 }
 

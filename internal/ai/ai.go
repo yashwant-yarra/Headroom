@@ -54,9 +54,11 @@ const Rules = `How the simulator works (reason with these rules, not general int
 - capacity is requests/second per replica; a node's total capacity = capacity x replicas. Utilization = arriving rps / total capacity.
 - Above 100% utilization a node buffers requests (maxBacklog, default 1 second of capacity); once the buffer is full it drops requests, which become errors.
 - Latency at a node = latencyMs / (1 - utilization), capped at 20x, plus time spent waiting in the buffer.
-- users, load balancers and queues split traffic evenly across their outgoing edges. Servers, caches and databases send every request to each outgoing edge (calls).
-- A cache answers hitRate of requests itself and forwards the rest.
-- A queue accepts bursts into a large buffer and drains at its capacity: it trades errors for delay.`
+- users (client), load balancers, API gateways (gateway), rate limiters (ratelimiter) and queues split traffic evenly across their outgoing edges. Every other kind sends every request to each outgoing edge (calls).
+- A cache or CDN answers hitRate of requests itself and forwards the rest.
+- A queue accepts bursts into a large buffer and drains at its capacity: it trades errors for delay.
+- A rate limiter has a buffer of 1 request: above its capacity it rejects the excess at once, which protects what is behind it but counts as errors.
+- search, storage (object storage) and external (a third-party API) are backends like a database; an external API is slow and usually can't be scaled by the visitor, so cache in front of it or queue calls to it instead.`
 
 const system = `You are a senior infrastructure engineer reviewing a system design that a visitor drew in a load simulator.
 You get the graph, the traffic they ran, and simulation results. Explain what broke and how to fix it, grounded in the numbers.
@@ -66,7 +68,7 @@ You get the graph, the traffic they ran, and simulation results. Explain what br
 Write for a curious engineer, in plain sentences, no headings or markdown. The summary is 2-4 sentences: name the bottleneck, say at what traffic it saturates and why, and what the visitor would see.
 Return 1-3 fixes, most effective first. Each fix's changes must be concrete and valid for this graph:
 - set_param: nodeId of an existing node, field one of capacity, replicas, latencyMs, hitRate, maxBacklog, and the new value. Use replicas for horizontal scaling.
-- insert_between: put a new node of kind (loadbalancer, server, cache, database, queue) with a short label on the existing edge from -> to.
+- insert_between: put a new node of kind (loadbalancer, gateway, ratelimiter, server, cache, cdn, queue, database, search, storage) with a short label on the existing edge from -> to.
 Size each fix with the rules above so the bottleneck stays under 85% utilization at the peak traffic tested, and check it does not just move the bottleneck to the next node; if it does, include that change too.
 Fill unused fields with "" or 0. bottleneckNodeId is "" only if nothing is under strain.`
 
@@ -97,7 +99,7 @@ var schema = map[string]any{
 								"nodeId": map[string]any{"type": "string"},
 								"field":  map[string]any{"type": "string", "enum": []string{"capacity", "replicas", "latencyMs", "hitRate", "maxBacklog", ""}},
 								"value":  map[string]any{"type": "number"},
-								"kind":   map[string]any{"type": "string", "enum": []string{"loadbalancer", "server", "cache", "database", "queue", ""}},
+								"kind":   map[string]any{"type": "string", "enum": []string{"loadbalancer", "gateway", "ratelimiter", "server", "cache", "cdn", "queue", "database", "search", "storage", ""}},
 								"label":  map[string]any{"type": "string"},
 								"from":   map[string]any{"type": "string"},
 								"to":     map[string]any{"type": "string"},

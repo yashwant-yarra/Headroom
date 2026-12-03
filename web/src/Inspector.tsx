@@ -11,6 +11,7 @@ const fields: Record<string, Field[]> = {
     { key: 'latencyMs', label: 'Base latency', hint: 'ms per request when idle', min: 0, max: 10000, step: 1 },
   ],
   cache: [{ key: 'hitRate', label: 'Hit rate', hint: 'share of requests answered without the database', min: 0, max: 1, step: 0.05, pct: true }],
+  cdn: [{ key: 'hitRate', label: 'Hit rate', hint: 'share of requests answered at the edge, without your servers', min: 0, max: 1, step: 0.05, pct: true }],
   queue: [{ key: 'maxBacklog', label: 'Buffer size', hint: 'messages held before new ones are rejected', min: 0, max: 1e7, step: 100 }],
 }
 

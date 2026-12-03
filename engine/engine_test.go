@@ -135,6 +135,45 @@ func TestRampFindsBreakingPoint(t *testing.T) {
 	}
 }
 
+func TestCDNCutsOriginLoad(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{node("u", Client, func(n *Node) { n.RPS = 2000 }), node("cdn", CDN, nil), node("app", Server, nil)},
+		Edges: []Edge{{"u", "cdn"}, {"cdn", "app"}},
+	}
+	st := settle(t, g, 5)
+	if in := st.Nodes["app"].In; math.Abs(in-200) > 1 { // 10% misses
+		t.Fatalf("origin should see 200 rps, got %.1f", in)
+	}
+	if st.ErrorRate > 0.001 {
+		t.Fatalf("no errors expected, got %.3f", st.ErrorRate)
+	}
+}
+
+func TestRateLimiterRejectsExcessAndProtectsDownstream(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{
+			node("u", Client, func(n *Node) { n.RPS = 1500 }),
+			node("rl", RateLimiter, nil), // 1000 rps limit
+			node("gw", Gateway, nil),
+			node("a", Server, func(n *Node) { n.Replicas = 2 }), // 600 each side
+			node("b", Server, func(n *Node) { n.Replicas = 2 }),
+		},
+		Edges: []Edge{{"u", "rl"}, {"rl", "gw"}, {"gw", "a"}, {"gw", "b"}},
+	}
+	st := settle(t, g, 5)
+	if d := st.Nodes["rl"].Dropped; math.Abs(d-500) > 5 {
+		t.Fatalf("limiter should reject 500 rps right away, got %.1f", d)
+	}
+	if st.Nodes["rl"].Backlog > 1 {
+		t.Fatalf("limiter should not queue, backlog %.1f", st.Nodes["rl"].Backlog)
+	}
+	for _, id := range []string{"a", "b"} {
+		if n := st.Nodes[id]; math.Abs(n.In-500) > 5 || n.Dropped > 0 {
+			t.Fatalf("gateway should split the 1000 allowed rps evenly: %s %+v", id, n)
+		}
+	}
+}
+
 func TestValidateRejectsBadGraphs(t *testing.T) {
 	cases := map[string]Graph{
 		"cycle":     {Nodes: []Node{node("a", Server, nil), node("b", Server, nil)}, Edges: []Edge{{"a", "b"}, {"b", "a"}}},

@@ -31,6 +31,12 @@ const glyph: Record<Kind, string> = {
   cache: 'M13 2 4 14h7l-1 8 9-12h-7l1-8Z',
   database: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
   queue: 'M3 6h4v12H3zM10 6h4v12h-4zM17 6h4v12h-4z',
+  cdn: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-9 9h18M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9M12 3C9.5 5.5 8.2 8.5 8.2 12s1.3 6.5 3.8 9',
+  gateway: 'M4 21V10l8-6 8 6v11M9 21v-6h6v6',
+  ratelimiter: 'M3.5 17a8.5 8.5 0 0 1 17 0M12 17l4.5-5.5M3.5 20h17',
+  search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm4.6-1.9L20 20',
+  storage: 'M4 6h16l-2 14H6L4 6Zm0 0 1.5-2h13L20 6',
+  external: 'M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9.5 4.3 4.3 0 0 0 7 18Z',
 }
 
 export function Glyph({ kind, size = 18 }: { kind: Kind; size?: number }) {
@@ -68,7 +74,7 @@ export const SysNode = memo(function SysNode({ id, data, selected }: NodeProps<S
           <span className="sys__lat">{s ? ms(s.latencyMs) : ''}</span>
         </div>
       )}
-      {s && s.dropped > 0.5 && <div className="sys__drop">dropping {fmt(s.dropped)} req/s</div>}
+      {s && s.dropped > 0.5 && <div className="sys__drop">{data.kind === 'ratelimiter' ? 'rejecting' : 'dropping'} {fmt(s.dropped)} req/s</div>}
       {s && data.kind === 'queue' && s.backlog > 1 && <div className="sys__backlog">{fmt(s.backlog)} waiting</div>}
       <Handle type="source" position={Position.Right} />
     </div>

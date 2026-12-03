@@ -6,7 +6,7 @@ Draw a system design, turn up the traffic, and watch where it breaks. Claude exp
 
 ## What you can do
 
-- **Build a design.** Drag users, load balancers, app servers, caches, databases and queues onto the canvas and connect them.
+- **Build a design.** Drag users, CDNs, API gateways, load balancers, rate limiters, app servers, caches, queues, databases, search indexes, object storage and external APIs onto the canvas and connect them.
 - **Watch it under load.** Requests flow as particles. Each component fills like a gauge as it gets busier: amber under strain, red once it's overloaded and dropping requests.
 - **Run a load test.** Ramp, spike or hold traffic for up to 10 minutes on the server. The report shows where the design tops out, which component maxes out first, and when requests start failing.
 - **Ask Claude or ChatGPT on your own plan.** Add Headroom as a connector once, then press Ask Claude or Ask ChatGPT. The assistant load-tests your design, tries a fix, and sends back a link that opens the fixed design.
@@ -26,8 +26,9 @@ The model is deliberately simple, so it's easy to reason about:
 - A component's capacity is req/s per replica times its replicas.
 - Above 100% utilization it buffers requests, then drops them once the buffer is full.
 - Latency grows as `base / (1 − utilization)`, plus the time spent waiting in the buffer.
-- Load balancers and queues split traffic across their outputs; servers call every dependency.
-- Caches answer their hit rate and forward the misses. Queues trade errors for delay.
+- Load balancers, API gateways, rate limiters and queues split traffic across their outputs; servers call every dependency.
+- A rate limiter has no buffer: it rejects everything above its limit at once.
+- Caches and CDNs answer their hit rate and forward the misses. Queues trade errors for delay.
 
 The AI endpoint (`internal/ai`) sends Claude the graph and results and asks for a structured answer of the changes to make.
 

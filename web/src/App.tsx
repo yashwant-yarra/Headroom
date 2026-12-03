@@ -23,7 +23,8 @@ import { FlowEdge, Glyph, LiveContext, SysNode } from './SysNode'
 
 const nodeTypes = { sys: SysNode }
 const edgeTypes = { flow: FlowEdge }
-const kinds: Kind[] = ['client', 'loadbalancer', 'server', 'cache', 'database', 'queue']
+// Palette order follows a request's path: edge, routing, compute, data, outside.
+const kinds: Kind[] = ['client', 'cdn', 'gateway', 'loadbalancer', 'ratelimiter', 'server', 'cache', 'queue', 'database', 'search', 'storage', 'external']
 const STORE = 'headroom:design'
 const OLD_STORE = 'backpressure:design' // designs saved before the rename
 const TICK = 0.1

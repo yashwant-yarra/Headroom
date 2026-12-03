@@ -152,7 +152,7 @@ func (s *Sim) Step(dt float64) State {
 		ns[i] = NodeState{In: in[i], Out: served, Util: util, Backlog: s.backlog[i], Dropped: drop, LatencyMs: lat}
 
 		forward := served
-		if n.Kind == Cache {
+		if caches(n.Kind) {
 			forward = served * (1 - n.HitRate)
 		}
 		outs := s.outEdge[i]
@@ -181,7 +181,7 @@ func (s *Sim) Step(dt float64) State {
 		if outs := len(s.outEdge[i]); outs > 0 && splits(n.Kind) {
 			down /= float64(outs) // a request takes one route
 		}
-		if n.Kind == Cache {
+		if caches(n.Kind) {
 			down *= 1 - n.HitRate
 		}
 		path[i] = ns[i].LatencyMs + down
