@@ -24,7 +24,8 @@ import { FlowEdge, Glyph, LiveContext, SysNode } from './SysNode'
 const nodeTypes = { sys: SysNode }
 const edgeTypes = { flow: FlowEdge }
 const kinds: Kind[] = ['client', 'loadbalancer', 'server', 'cache', 'database', 'queue']
-const STORE = 'backpressure:design'
+const STORE = 'headroom:design'
+const OLD_STORE = 'backpressure:design' // designs saved before the rename
 const TICK = 0.1
 const SPIKE_SECONDS = 4
 const tabs = ['Component', 'Load test', 'Ask AI'] as const
@@ -39,7 +40,7 @@ function initialDesign(cat: Catalog): Design {
   const fromHash = new URLSearchParams(location.hash.slice(1)).get('d')
   // Drop the link once read so a refresh shows your latest edits, not the original share.
   if (fromHash) history.replaceState(null, '', location.pathname)
-  initial = (fromHash && unpack(fromHash)) || unpack(localStorage.getItem(STORE) ?? '') || scenarios[0].build(cat)
+  initial = (fromHash && unpack(fromHash)) || unpack(localStorage.getItem(STORE) ?? localStorage.getItem(OLD_STORE) ?? '') || scenarios[0].build(cat)
   return initial
 }
 
@@ -196,7 +197,7 @@ function Editor({ catalog, initial }: { catalog: Catalog; initial: Design }) {
   return (
     <div className="app">
       <header className="topbar">
-        <h1 className="wordmark">Backpressure</h1>
+        <h1 className="wordmark">Headroom</h1>
         <p className="tagline">Draw a system, turn up the traffic, see where it gives.</p>
         <div className="topbar__actions">
           <label className="scenario">

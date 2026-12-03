@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, ApiError, type Advice, type Change, type Graph, type Report, type SimState } from './sim'
 
-const KEY_STORE = 'backpressure:anthropic-key'
+const KEY_STORE = 'headroom:anthropic-key'
 
 const assistants = [
   { name: 'Claude', open: (q: string) => `https://claude.ai/new?q=${encodeURIComponent(q)}`, setup: 'In Claude, open Settings, then Connectors, and add a custom connector with this address.' },

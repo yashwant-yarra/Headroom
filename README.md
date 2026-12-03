@@ -1,4 +1,4 @@
-# Backpressure
+# Headroom
 
 Draw a system design, turn up the traffic, and watch where it breaks. Claude explains the bottleneck and proposes fixes you can apply in one click.
 
@@ -94,7 +94,7 @@ gcloud secrets add-iam-policy-binding anthropic-api-key \
 Deploy, building from the `Dockerfile`:
 
 ```bash
-gcloud run deploy backpressure --source . --region us-central1 \
+gcloud run deploy headroom --source . --region us-central1 \
   --allow-unauthenticated --max-instances 3 \
   --set-secrets ANTHROPIC_API_KEY=anthropic-api-key:latest
 ```
