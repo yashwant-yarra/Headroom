@@ -49,16 +49,19 @@ type Advice struct {
 // ErrRefused means the model declined; the caller should show a plain message.
 var ErrRefused = errors.New("the AI declined to analyze this design")
 
-const system = `You are a senior infrastructure engineer reviewing a system design that a visitor drew in a load simulator.
-You get the graph, the traffic they ran, and simulation results. Explain what broke and how to fix it, grounded in the numbers.
-
-How the simulator works (reason with these rules, not general intuition):
+// Rules explains the simulation model; the connector shares it with Claude and ChatGPT.
+const Rules = `How the simulator works (reason with these rules, not general intuition):
 - capacity is requests/second per replica; a node's total capacity = capacity x replicas. Utilization = arriving rps / total capacity.
 - Above 100% utilization a node buffers requests (maxBacklog, default 1 second of capacity); once the buffer is full it drops requests, which become errors.
 - Latency at a node = latencyMs / (1 - utilization), capped at 20x, plus time spent waiting in the buffer.
 - users, load balancers and queues split traffic evenly across their outgoing edges. Servers, caches and databases send every request to each outgoing edge (calls).
 - A cache answers hitRate of requests itself and forwards the rest.
-- A queue accepts bursts into a large buffer and drains at its capacity: it trades errors for delay.
+- A queue accepts bursts into a large buffer and drains at its capacity: it trades errors for delay.`
+
+const system = `You are a senior infrastructure engineer reviewing a system design that a visitor drew in a load simulator.
+You get the graph, the traffic they ran, and simulation results. Explain what broke and how to fix it, grounded in the numbers.
+
+` + Rules + `
 
 Write for a curious engineer, in plain sentences, no headings or markdown. The summary is 2-4 sentences: name the bottleneck, say at what traffic it saturates and why, and what the visitor would see.
 Return 1-3 fixes, most effective first. Each fix's changes must be concrete and valid for this graph:
@@ -107,8 +110,8 @@ var schema = map[string]any{
 	},
 }
 
-// trimReport keeps the prompt small: ~30 evenly spaced samples tell the story.
-func trimReport(r *engine.Report) *engine.Report {
+// TrimReport keeps the prompt small: ~30 evenly spaced samples tell the story.
+func TrimReport(r *engine.Report) *engine.Report {
 	if r == nil || len(r.Series) <= 30 {
 		return r
 	}
@@ -123,7 +126,7 @@ func trimReport(r *engine.Report) *engine.Report {
 
 // Analyze calls Claude with apiKey. Callers choose the key (owner's or visitor's).
 func Analyze(ctx context.Context, apiKey string, in Input) (Advice, error) {
-	in.Report = trimReport(in.Report)
+	in.Report = TrimReport(in.Report)
 	payload, err := json.Marshal(in)
 	if err != nil {
 		return Advice{}, err

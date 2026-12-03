@@ -160,9 +160,10 @@ function Editor({ catalog, initial }: { catalog: Catalog; initial: Design }) {
     setTimeout(() => fitView({ padding: '8%', duration: 300 }), 50) // after new nodes are measured
   }
 
+  const shareLink = () => `${location.origin}${location.pathname}#d=${pack({ nodes, edges, rps })}`
+
   const share = async () => {
-    const url = `${location.origin}${location.pathname}#d=${pack({ nodes, edges, rps })}`
-    await navigator.clipboard.writeText(url)
+    await navigator.clipboard.writeText(shareLink())
     flash('Share link copied')
   }
 
@@ -290,7 +291,7 @@ function Editor({ catalog, initial }: { catalog: Catalog; initial: Design }) {
           />
         </div>
         <div role="tabpanel" id="pane-Ask AI" aria-labelledby="tab-Ask AI" hidden={tab !== 'Ask AI'}>
-          <AiPanel graph={graph} rps={rps} live={live} report={report?.r ?? null} labelOf={labelOf} onHighlight={setHighlight} onApply={applyFix} />
+          <AiPanel graph={graph} rps={rps} live={live} report={report?.r ?? null} labelOf={labelOf} onHighlight={setHighlight} onApply={applyFix} shareLink={shareLink} />
         </div>
       </aside>
 

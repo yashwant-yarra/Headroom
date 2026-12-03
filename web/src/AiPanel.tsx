@@ -3,7 +3,15 @@ import { api, ApiError, type Advice, type Change, type Graph, type Report, type 
 
 const KEY_STORE = 'backpressure:anthropic-key'
 
-export function AiPanel({ graph, rps, live, report, labelOf, onHighlight, onApply }: {
+const assistants = [
+  { name: 'Claude', open: (q: string) => `https://claude.ai/new?q=${encodeURIComponent(q)}`, setup: 'In Claude, open Settings, then Connectors, and add a custom connector with this address.' },
+  { name: 'ChatGPT', open: (q: string) => `https://chatgpt.com/?q=${encodeURIComponent(q)}`, setup: 'In ChatGPT, turn on developer mode under Settings, Apps, Advanced, then create an app with this address.' },
+]
+
+const prompt = (link: string) =>
+  `Use the Headroom connector to load test this design. Tell me what breaks first and why, then try the best fix with apply_fixes and give me the link to the fixed design: ${link}`
+
+export function AiPanel({ graph, rps, live, report, labelOf, onHighlight, onApply, shareLink }: {
   graph: Graph
   rps: number
   live: SimState | null
@@ -11,7 +19,19 @@ export function AiPanel({ graph, rps, live, report, labelOf, onHighlight, onAppl
   labelOf: (id: string) => string
   onHighlight: (id: string | null) => void
   onApply: (changes: Change[]) => void
+  shareLink: () => string
 }) {
+  const connector = `${location.origin}/mcp`
+  const [copied, setCopied] = useState<string | null>(null)
+  const copy = async (text: string, what: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(what)
+    } catch {
+      setCopied(null)
+    }
+  }
+
   const [advice, setAdvice] = useState<Advice | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -40,6 +60,39 @@ export function AiPanel({ graph, rps, live, report, labelOf, onHighlight, onAppl
 
   return (
     <div className="ai">
+      <section className="plan">
+        <h3 className="plan__title">Use your Claude or ChatGPT plan</h3>
+        <p className="field__hint">Opens a chat that load-tests this design through the Headroom connector and sends back a link to the fixed design.</p>
+        <div className="plan__actions">
+          {assistants.map((a) => (
+            <button
+              key={a.name}
+              className="btn"
+              onClick={() => {
+                const q = prompt(shareLink())
+                void copy(q, 'prompt') // fallback if the chat opens without the prompt filled in
+                window.open(a.open(q), '_blank', 'noopener')
+              }}
+            >
+              Ask {a.name}
+            </button>
+          ))}
+        </div>
+        {copied === 'prompt' && <p className="field__hint">The prompt is also on your clipboard, in case the chat opens empty.</p>}
+        <details className="plan__setup">
+          <summary>First time? Add the connector</summary>
+          <p className="field__hint">Add this address once. Custom connectors need a paid Claude or ChatGPT plan.</p>
+          <div className="plan__address">
+            <code>{connector}</code>
+            <button className="btn" onClick={() => void copy(connector, 'address')}>{copied === 'address' ? 'Copied' : 'Copy'}</button>
+          </div>
+          <ul className="plan__steps">
+            {assistants.map((a) => <li key={a.name}>{a.setup}</li>)}
+          </ul>
+        </details>
+      </section>
+
+      <h3 className="plan__title">Or ask here</h3>
       <p className="field__hint">
         {report
           ? 'Claude reads your design and the last load test, then explains what broke.'

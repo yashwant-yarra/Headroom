@@ -251,6 +251,14 @@ button, input, select { font: inherit; color: inherit; }
 .util__bar--over { background: var(--over); }
 .util__pct { text-align: right; }
 
+.plan { display: flex; flex-direction: column; gap: 0.6rem; padding-bottom: 1rem; border-bottom: 1px solid var(--grid); }
+.plan__title { font-size: 0.9rem; font-weight: 600; margin: 0; }
+.plan__actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.plan__setup summary { cursor: pointer; font-size: 0.82rem; }
+.plan__setup[open] { display: flex; flex-direction: column; gap: 0.5rem; }
+.plan__address { display: flex; gap: 0.5rem; align-items: center; }
+.plan__address code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 0.78rem; padding: 0.35rem 0.5rem; border: 1px dashed var(--grid-major); }
+.plan__steps { margin: 0; padding-left: 1.1rem; font-size: 0.78rem; color: var(--line-dim); display: flex; flex-direction: column; gap: 0.3rem; }
 .byok { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.8rem; border: 1px dashed var(--grid-major); }
 .byok .btn { align-self: flex-start; }
 .advice { display: flex; flex-direction: column; gap: 0.9rem; border-top: 1px solid var(--grid); padding-top: 1rem; }

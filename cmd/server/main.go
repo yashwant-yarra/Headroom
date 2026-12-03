@@ -19,6 +19,7 @@ import (
 
 	"github.com/yashwant-yarra/Headroom/engine"
 	"github.com/yashwant-yarra/Headroom/internal/ai"
+	"github.com/yashwant-yarra/Headroom/internal/connector"
 )
 
 const maxBody = 256 << 10
@@ -29,6 +30,7 @@ func main() {
 		ownerKey:  os.Getenv("ANTHROPIC_API_KEY"),
 		loadtests: newLimiter(rate.Every(2*time.Second), 10), // ~30/min per visitor
 		analyses:  newLimiter(rate.Every(6*time.Minute), 5),  // ~10/hour per visitor on the owner's key
+		mcpCalls:  newLimiter(rate.Every(time.Second), 30),   // tool calls from Claude or ChatGPT
 		analyze:   ai.Analyze,
 	}
 	if srv.ownerKey == "" {
@@ -50,6 +52,7 @@ type server struct {
 	ownerKey  string
 	loadtests *limiter
 	analyses  *limiter
+	mcpCalls  *limiter
 	analyze   func(context.Context, string, ai.Input) (ai.Advice, error)
 }
 
@@ -60,6 +63,18 @@ func (s *server) routes(staticDir string) *http.ServeMux {
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ownerKey": s.ownerKey != ""})
 	})
+	// Claude and ChatGPT call this from their servers, so the limit is per calling address.
+	mcpH := connector.Handler()
+	limited := http.MaxBytesHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.mcpCalls.allow(clientIP(r)) {
+			writeErr(w, http.StatusTooManyRequests, "Too many requests. Try again in a few seconds.")
+			return
+		}
+		mcpH.ServeHTTP(w, r)
+	}), maxBody)
+	for _, m := range []string{"POST", "GET", "DELETE"} { // stateless: GET and DELETE answer 405
+		mux.Handle(m+" /mcp", limited)
+	}
 	mux.Handle("GET /", gzipWasm(staticDir, http.FileServer(http.Dir(staticDir))))
 	return mux
 }

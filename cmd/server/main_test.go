@@ -24,6 +24,7 @@ func testServer(ownerKey string, gotKey *string) *httptest.Server {
 		ownerKey:  ownerKey,
 		loadtests: newLimiter(rate.Every(time.Hour), 2),
 		analyses:  newLimiter(rate.Every(time.Hour), 1),
+		mcpCalls:  newLimiter(rate.Every(time.Hour), 5),
 		analyze: func(_ context.Context, key string, in ai.Input) (ai.Advice, error) {
 			*gotKey = key
 			return ai.Advice{Summary: "ok", BottleneckNodeID: "app"}, nil
@@ -119,5 +120,19 @@ func TestServesGzippedWasm(t *testing.T) {
 		if string(b) != tc.body || resp.Header.Get("Content-Encoding") != tc.enc || resp.Header.Get("Content-Type") != "application/wasm" {
 			t.Fatalf("accept %q: body %q enc %q type %q", tc.accept, b, resp.Header.Get("Content-Encoding"), resp.Header.Get("Content-Type"))
 		}
+	}
+}
+
+func TestServesMCP(t *testing.T) {
+	ts := testServer("", new(string))
+	defer ts.Close()
+	code, out := post(t, ts.URL+"/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		map[string]string{"Accept": "application/json, text/event-stream", "Content-Type": "application/json"})
+	if code != 200 {
+		t.Fatalf("status %d %v", code, out)
+	}
+	b, _ := json.Marshal(out)
+	if !strings.Contains(string(b), "run_load_test") || !strings.Contains(string(b), "apply_fixes") {
+		t.Fatalf("tools: %s", b)
 	}
 }
