@@ -11,10 +11,11 @@ var Catalog = map[Kind]Node{
 	Queue:        {Kind: Queue, Label: "Queue", Capacity: 200, Replicas: 1, LatencyMs: 5, MaxBacklog: 50000},
 	CDN:          {Kind: CDN, Label: "CDN", Capacity: 50000, Replicas: 1, LatencyMs: 10, HitRate: 0.9},
 	Gateway:      {Kind: Gateway, Label: "API Gateway", Capacity: 5000, Replicas: 1, LatencyMs: 5},
-	RateLimiter:  {Kind: RateLimiter, Label: "Rate Limiter", Capacity: 1000, Replicas: 1, LatencyMs: 1, MaxBacklog: 1}, // no buffer: rejects the excess
+	RateLimiter:  {Kind: RateLimiter, Label: "Rate Limiter", Capacity: 1000, Replicas: 1, LatencyMs: 1},
 	Search:       {Kind: Search, Label: "Search Index", Capacity: 800, Replicas: 1, LatencyMs: 30},
 	Storage:      {Kind: Storage, Label: "Object Storage", Capacity: 3500, Replicas: 1, LatencyMs: 40},
 	External:     {Kind: External, Label: "External API", Capacity: 100, Replicas: 1, LatencyMs: 250},
+	PubSub:       {Kind: PubSub, Label: "Pub/Sub Topic", Capacity: 5000, Replicas: 1, LatencyMs: 20, MaxBacklog: 1000000}, // buffers, then delivers to every subscriber
 }
 
 // splits reports whether a kind divides its output evenly across outgoing

@@ -57,7 +57,20 @@ const Rules = `How the simulator works (reason with these rules, not general int
 - users (client), load balancers, API gateways (gateway), rate limiters (ratelimiter) and queues split traffic evenly across their outgoing edges. Every other kind sends every request to each outgoing edge (calls).
 - A cache or CDN answers hitRate of requests itself and forwards the rest.
 - A queue accepts bursts into a large buffer and drains at its capacity: it trades errors for delay.
-- A rate limiter has a buffer of 1 request: above its capacity it rejects the excess at once, which protects what is behind it but counts as errors.
+- A pub/sub topic (pubsub) buffers like a queue but delivers every message to each outgoing edge (every subscriber).
+- A node's service field names the cloud service it stands for (for example aws.sqs or gcp.cloud-run); its behavior comes from its kind.
+- A rate limiter rejects traffic above its capacity immediately, which protects downstream components.
+- degraded is the share of a node's capacity that is lost; 1 means the node is down. Load balancers, gateways, rate limiters, queues and users skip a down target when another target is up, so replicas behind a load balancer survive one failure; a lone down node fails everything sent to it.
+- timeoutMs on a node makes callers give up when the path from that node is slower; those requests fail. retries on a node makes callers retry failed or timed-out calls that many times: it hides occasional failures but multiplies load on an overloaded node (a retry storm).
+- maxReplicas above replicas turns on autoscaling: after scaleDelayS (default 30s) above targetUtil (default 0.7) the node adds replicas up to maxReplicas, and removes them one at a time when well below target. Errors during the delay are expected.
+- breakerThreshold on a node is a circuit breaker: once more than that share of calls to it fail, callers fail 90% of calls at once for breakerCooldownS (default 10s) and send the rest as probes. It stops retry storms and lets the node recover, at the cost of fast errors.
+- warmupS on a cache or CDN means it starts empty and reaches its hitRate over that many seconds; a restart or outage empties it again, so the database takes the full load meanwhile.
+- An edge's latencyMs is network time on that connection (for example between regions); it adds to every request that crosses it.
+- readReplicas on a database adds read-only capacity (capacity x readReplicas). Request types with writes true can't use it; with no request types all traffic counts as reads.
+- p95/p99 latency are estimated from queueing delay, so they grow much faster than the average as a node nears saturation.
+- Served traffic estimates the requests offered this tick that finish across their required paths. Requests still in buffers are neither served nor failed. Fan-out estimates assume independent dependency outcomes.
+- Request types divide client traffic in proportion to their weights. A type with routes listed for a component uses only those outgoing edges at that component. At other components it follows the default routes. All types share capacity and buffers.
+- A request type's queueableShare goes through queueRoutes where configured and uses its usual routes elsewhere. A queueable request responds when its first queue or pub/sub topic accepts it. A full broker rejects new arrivals. Workers and downstream failures still affect component metrics, but do not change acknowledgements already sent. A path without a broker waits for its regular response.
 - search, storage (object storage) and external (a third-party API) are backends like a database; an external API is slow and usually can't be scaled by the visitor, so cache in front of it or queue calls to it instead.`
 
 const system = `You are a senior infrastructure engineer reviewing a system design that a visitor drew in a load simulator.
@@ -67,8 +80,8 @@ You get the graph, the traffic they ran, and simulation results. Explain what br
 
 Write for a curious engineer, in plain sentences, no headings or markdown. The summary is 2-4 sentences: name the bottleneck, say at what traffic it saturates and why, and what the visitor would see.
 Return 1-3 fixes, most effective first. Each fix's changes must be concrete and valid for this graph:
-- set_param: nodeId of an existing node, field one of capacity, replicas, latencyMs, hitRate, maxBacklog, and the new value. Use replicas for horizontal scaling.
-- insert_between: put a new node of kind (loadbalancer, gateway, ratelimiter, server, cache, cdn, queue, database, search, storage) with a short label on the existing edge from -> to.
+- set_param: nodeId of an existing node, field one of capacity, replicas, latencyMs, hitRate, maxBacklog, maxReplicas, retries, timeoutMs, breakerThreshold, readReplicas, and the new value. Use replicas for horizontal scaling, or maxReplicas for autoscaling.
+- insert_between: put a new node of kind (loadbalancer, gateway, ratelimiter, server, cache, cdn, queue, pubsub, database, search, storage) with a short label on the existing edge from -> to.
 Size each fix with the rules above so the bottleneck stays under 85% utilization at the peak traffic tested, and check it does not just move the bottleneck to the next node; if it does, include that change too.
 Fill unused fields with "" or 0. bottleneckNodeId is "" only if nothing is under strain.`
 
@@ -97,9 +110,9 @@ var schema = map[string]any{
 							"properties": map[string]any{
 								"op":     map[string]any{"type": "string", "enum": []string{"set_param", "insert_between"}},
 								"nodeId": map[string]any{"type": "string"},
-								"field":  map[string]any{"type": "string", "enum": []string{"capacity", "replicas", "latencyMs", "hitRate", "maxBacklog", ""}},
+								"field":  map[string]any{"type": "string", "enum": []string{"capacity", "replicas", "latencyMs", "hitRate", "maxBacklog", "maxReplicas", "retries", "timeoutMs", "breakerThreshold", "readReplicas", ""}},
 								"value":  map[string]any{"type": "number"},
-								"kind":   map[string]any{"type": "string", "enum": []string{"loadbalancer", "gateway", "ratelimiter", "server", "cache", "cdn", "queue", "database", "search", "storage", ""}},
+								"kind":   map[string]any{"type": "string", "enum": []string{"loadbalancer", "gateway", "ratelimiter", "server", "cache", "cdn", "queue", "pubsub", "database", "search", "storage", ""}},
 								"label":  map[string]any{"type": "string"},
 								"from":   map[string]any{"type": "string"},
 								"to":     map[string]any{"type": "string"},
@@ -118,10 +131,9 @@ func TrimReport(r *engine.Report) *engine.Report {
 		return r
 	}
 	c := *r
-	stride := len(r.Series) / 30
-	c.Series = nil
-	for i := 0; i < len(r.Series); i += stride {
-		c.Series = append(c.Series, r.Series[i])
+	c.Series = make([]engine.Sample, 30)
+	for i := range c.Series {
+		c.Series[i] = r.Series[i*(len(r.Series)-1)/(len(c.Series)-1)]
 	}
 	return &c
 }

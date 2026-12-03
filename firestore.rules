@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /headroomAccounts/{uid}/headroomDesigns/{designId} {
+      function ownsLibrary() {
+        return request.auth != null && request.auth.uid == uid;
+      }
+
+      allow get, list, delete: if ownsLibrary();
+      allow create: if ownsLibrary()
+        && request.resource.data.keys().hasAll(['name', 'snapshot', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['name', 'snapshot', 'createdAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.snapshot is string
+        && request.resource.data.snapshot.size() > 0
+        && request.resource.data.snapshot.size() <= 200000
+        && request.resource.data.createdAt == request.time;
+    }
+  }
+}

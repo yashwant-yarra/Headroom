@@ -1,36 +1,86 @@
-import type { SysNode } from './design'
-import type { NodeParams, NodeState } from './sim'
+import { useState } from 'react'
+import type { Edge } from '@xyflow/react'
+import { latencyOf, type SysNode } from './design'
+import { providerOf, serviceById } from './services'
+import type { Catalog, NodeParams, NodeState } from './sim'
 import { fmt, Glyph } from './SysNode'
 
-type Field = { key: keyof NodeParams; label: string; hint: string; min: number; max: number; step: number; pct?: boolean }
+// placeholder marks fields where 0 means "off" or "default": they show empty instead of 0.
+type Field = { key: keyof NodeParams; label: string; hint: string; min: number; max: number; step: number; pct?: boolean; placeholder?: string }
 
 const fields: Record<string, Field[]> = {
   common: [
-    { key: 'capacity', label: 'Capacity per replica', hint: 'req/s one instance can serve', min: 1, max: 1e6, step: 10 },
+    { key: 'capacity', label: 'Capacity per replica', hint: 'req/s one instance can serve', min: 1, max: 1e7, step: 10 },
     { key: 'replicas', label: 'Replicas', hint: 'identical instances sharing the load', min: 1, max: 1000, step: 1 },
     { key: 'latencyMs', label: 'Base latency', hint: 'ms per request when idle', min: 0, max: 10000, step: 1 },
   ],
-  cache: [{ key: 'hitRate', label: 'Hit rate', hint: 'share of requests answered without the database', min: 0, max: 1, step: 0.05, pct: true }],
-  cdn: [{ key: 'hitRate', label: 'Hit rate', hint: 'share of requests answered at the edge, without your servers', min: 0, max: 1, step: 0.05, pct: true }],
+  cache: [
+    { key: 'hitRate', label: 'Hit rate', hint: 'share of requests answered without the database', min: 0, max: 1, step: 0.05, pct: true },
+    { key: 'warmupS', label: 'Warm-up time', hint: 'seconds an empty cache takes to reach its hit rate; restarts empty it', min: 0, max: 3600, step: 5, placeholder: 'always warm' },
+  ],
+  database: [{ key: 'readReplicas', label: 'Read replicas', hint: 'extra copies that serve reads only; writes still go to the primary', min: 0, max: 100, step: 1, placeholder: '0' }],
+  pubsub: [{ key: 'maxBacklog', label: 'Buffer size', hint: 'messages held before new ones are rejected', min: 0, max: 1e7, step: 100 }],
+  cdn: [
+    { key: 'hitRate', label: 'Hit rate', hint: 'share of requests answered at the edge, without your servers', min: 0, max: 1, step: 0.05, pct: true },
+    { key: 'warmupS', label: 'Warm-up time', hint: 'seconds an empty edge cache takes to reach its hit rate', min: 0, max: 3600, step: 5, placeholder: 'always warm' },
+  ],
+  resilience: [
+    { key: 'timeoutMs', label: 'Caller timeout', hint: 'ms callers wait before giving up on this component', min: 0, max: 1e5, step: 50, placeholder: 'none' },
+    { key: 'retries', label: 'Caller retries', hint: 'times callers retry a failed or timed-out call; adds load when it is struggling', min: 0, max: 10, step: 1, placeholder: '0' },
+  ],
+  breaker: [
+    { key: 'breakerThreshold', label: 'Opens at failure rate', hint: 'callers stop calling once this share of calls fails, and send only probes', min: 0, max: 1, step: 0.05, pct: true, placeholder: 'off' },
+    { key: 'breakerCooldownS', label: 'Stays open for', hint: 'seconds before trying again', min: 0, max: 600, step: 1, placeholder: '10' },
+  ],
+  autoscale: [
+    { key: 'maxReplicas', label: 'Autoscale up to', hint: 'replicas; set above Replicas to turn autoscaling on', min: 0, max: 1000, step: 1, placeholder: 'off' },
+    { key: 'targetUtil', label: 'Target utilization', hint: 'scale out above this, back in below half of it', min: 0, max: 1, step: 0.05, pct: true, placeholder: '70' },
+    { key: 'scaleDelayS', label: 'Scale delay', hint: 'seconds before new replicas serve', min: 0, max: 600, step: 5, placeholder: '30' },
+  ],
   queue: [{ key: 'maxBacklog', label: 'Buffer size', hint: 'messages held before new ones are rejected', min: 0, max: 1e7, step: 100 }],
 }
 
-export function Inspector({ node, live, onChange, onDelete }: {
+export function Inspector({ node, edge, live, catalog, onChange, onDelete, onEdgeLatency, onGroupLatency }: {
   node: SysNode | undefined
+  edge?: Edge
+  onEdgeLatency: (ms: number) => void
+  onGroupLatency: (ms: number) => number // returns how many connections changed
+  catalog: Catalog
   live: NodeState | undefined
   onChange: (patch: Partial<NodeParams>) => void
   onDelete: () => void
 }) {
+  if (!node && edge) return <EdgeInspector edge={edge} onChange={onEdgeLatency} />
   if (!node) {
     return (
       <div className="panel__empty">
         <p>Select a component to tune it.</p>
-        <p>Drag from a component's right edge to another's left edge to send it traffic. Press Delete to remove what's selected.</p>
+        <p>Drag from a right or bottom output to a left or top input to send traffic. Press Delete to remove what's selected.</p>
       </div>
     )
   }
   const d = node.data
-  const list = d.kind === 'client' ? [] : [...fields.common, ...(fields[d.kind] ?? [])]
+  if (d.kind === 'group') {
+    return (
+      <div className="inspector">
+        <label className="field">
+          <span className="field__label"><Glyph kind="group" size={16} /> Group name</span>
+          <input value={d.label ?? ''} maxLength={64} onChange={(e) => onChange({ label: e.target.value })} />
+        </label>
+        <p className="field__hint">Groups label part of the design, like a VPC or a region. Drag the box to move everything inside it, and drag its corners to resize it.</p>
+        <GroupLatency onApply={onGroupLatency} />
+        <button className="btn btn--quiet" onClick={onDelete}>Remove group {d.label}</button>
+      </div>
+    )
+  }
+  const svc = d.service ? serviceById.get(d.service) : undefined
+  const sections: [string, Field[]][] = d.kind === 'client' ? [] : [
+    ['', [...fields.common, ...(fields[d.kind] ?? [])]],
+    ['Resilience', fields.resilience],
+    ['Circuit breaker', fields.breaker],
+    ['Autoscaling', fields.autoscale],
+  ]
+  const degraded = d.degraded ?? 0
 
   return (
     <div className="inspector">
@@ -38,25 +88,50 @@ export function Inspector({ node, live, onChange, onDelete }: {
         <span className="field__label"><Glyph kind={d.kind} size={16} /> Name</span>
         <input value={d.label ?? ''} maxLength={64} onChange={(e) => onChange({ label: e.target.value })} />
       </label>
+      {svc && (
+        <p className="field__hint">
+          {svc.label} on {providerOf(svc.id)?.name}, simulated as {catalog[d.kind].label}. The defaults are rough typical figures: set them to match your setup.
+        </p>
+      )}
       {d.kind === 'client' && <p className="field__hint">Set how much traffic all users send with the Traffic control below the canvas.</p>}
-      {list.map((f) => (
-        <label className="field" key={f.key}>
-          <span className="field__label">{f.label}</span>
-          <input
-            type="number"
-            min={f.pct ? 0 : f.min}
-            max={f.pct ? 100 : f.max}
-            step={f.pct ? 5 : f.step}
-            value={f.pct ? Math.round(((d[f.key] as number) ?? 0) * 100) : ((d[f.key] as number) ?? 0)}
-            onChange={(e) => {
-              const raw = Number(e.target.value)
-              if (!Number.isFinite(raw)) return
-              const v = f.pct ? raw / 100 : raw
-              onChange({ [f.key]: Math.min(f.max, Math.max(f.min, v)) })
-            }}
-          />
-          <span className="field__hint">{f.hint}</span>
+      {d.kind !== 'client' && (
+        <label className="field">
+          <span className="field__label">Health</span>
+          <select value={degraded >= 1 ? 1 : degraded > 0 ? 0.5 : 0} onChange={(e) => onChange({ degraded: Number(e.target.value) || undefined })}>
+            <option value={0}>Up</option>
+            <option value={0.5}>Degraded (half capacity)</option>
+            <option value={1}>Down</option>
+          </select>
+          <span className="field__hint">Take it down to see what fails. Load balancers send traffic to the targets that are still up.</span>
         </label>
+      )}
+      {sections.map(([title, list]) => (
+        <fieldset className="inspector__group" key={title}>
+          {title && <legend className="field__label">{title}</legend>}
+          {list.map((f) => {
+            const value = (d[f.key] as number) ?? 0
+            return (
+              <label className="field" key={f.key}>
+                <span className="field__label">{f.label}</span>
+                <input
+                  type="number"
+                  min={f.pct ? 0 : f.min}
+                  max={f.pct ? 100 : f.max}
+                  step={f.pct ? 5 : f.step}
+                  placeholder={f.placeholder}
+                  value={f.placeholder && !value ? '' : f.pct ? Math.round(value * 100) : value}
+                  onChange={(e) => {
+                    const raw = Number(e.target.value)
+                    if (!Number.isFinite(raw)) return
+                    const v = f.pct ? raw / 100 : f.key === 'replicas' || f.key === 'retries' || f.key === 'maxReplicas' || f.key === 'readReplicas' ? Math.round(raw) : raw
+                    onChange({ [f.key]: Math.min(f.max, Math.max(f.min, v)) })
+                  }}
+                />
+                <span className="field__hint">{f.hint}</span>
+              </label>
+            )
+          })}
+        </fieldset>
       ))}
       {live && d.kind !== 'client' && (
         <dl className="inspector__live">
@@ -64,9 +139,48 @@ export function Inspector({ node, live, onChange, onDelete }: {
           <dt>Served</dt><dd>{fmt(live.out)} req/s</dd>
           <dt>Waiting</dt><dd>{fmt(live.backlog)}</dd>
           <dt>Latency here</dt><dd>{Math.round(live.latencyMs)} ms</dd>
+          <dt>Replicas now</dt><dd>{live.replicas}</dd>
+          {!!live.retried && live.retried > 0.5 && <><dt>Retries</dt><dd>{fmt(live.retried)} req/s</dd></>}
+          {live.hitRate !== undefined && <><dt>Hit rate now</dt><dd>{Math.round(live.hitRate * 100)}%</dd></>}
+          {!!d.breakerThreshold && <><dt>Breaker</dt><dd>{live.breakerOpen ? 'Open' : 'Closed'}</dd></>}
         </dl>
       )}
       <button className="btn btn--quiet" onClick={onDelete}>Remove {d.label}</button>
     </div>
+  )
+}
+
+function EdgeInspector({ edge, onChange }: { edge: Edge; onChange: (ms: number) => void }) {
+  const value = latencyOf(edge)
+  return (
+    <div className="inspector">
+      <label className="field">
+        <span className="field__label">Network latency</span>
+        <input type="number" min={0} max={10000} step={5} placeholder="0" value={value || ''}
+          onChange={(e) => onChange(Math.min(10000, Math.max(0, Number(e.target.value) || 0)))} />
+        <span className="field__hint">ms added to every request on this connection, for example about 70 between regions.</span>
+      </label>
+    </div>
+  )
+}
+
+// GroupLatency sets latency on every connection that crosses the box edge, so a group can act as a region.
+function GroupLatency({ onApply }: { onApply: (ms: number) => number }) {
+  const [ms, setMs] = useState(70)
+  const [result, setResult] = useState<string | null>(null)
+  return (
+    <fieldset className="inspector__group">
+      <legend className="field__label">Region latency</legend>
+      <label className="field">
+        <span className="field__label">Connections leaving this group</span>
+        <input type="number" min={0} max={10000} step={5} value={ms} onChange={(e) => setMs(Math.min(10000, Math.max(0, Number(e.target.value) || 0)))} />
+        <span className="field__hint">ms of network time on each connection that crosses the box edge.</span>
+      </label>
+      <button className="btn" onClick={() => {
+        const n = onApply(ms)
+        setResult(n ? `Set ${ms} ms on ${n} connection${n === 1 ? '' : 's'}.` : 'No connections cross this box edge.')
+      }}>Apply to connections</button>
+      {result && <p className="field__hint" role="status">{result}</p>}
+    </fieldset>
   )
 }
