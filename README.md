@@ -2,7 +2,7 @@
 
 Draw a system design, turn up the traffic, and watch where it breaks. Claude explains the bottleneck and proposes fixes you can apply in one click.
 
-![Three app servers saturating behind a load balancer](docs/screenshot.jpg)
+![Headroom: three app servers overloaded behind a load balancer](docs/screenshot.jpg)
 
 ## What you can do
 
