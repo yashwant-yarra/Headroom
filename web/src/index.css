@@ -1,13 +1,16 @@
 :root {
-  --blueprint: #123a63;
-  --ink: #0c2846;
-  --ink-raised: #10325a;
-  --line: #cfe3f5;
-  --line-dim: #8fb0cf;
-  --grid: #1d4a78;
-  --grid-major: #275a8d;
+  --blueprint: #000000;
+  --ink: #0a0a0a;
+  --ink-raised: #1c1c1c;
+  --line: #ececec;
+  --line-dim: #9b9b9b;
+  --grid: #141414;
+  --grid-major: #262626;
   --strain: #f5b544;
   --over: #ff5b4a;
+  --node: #0e0e0e;
+  --pulse: #fff;
+  --primary-hover: #fff;
   --font: 'Archivo Variable', system-ui, sans-serif;
 
   color-scheme: dark;
@@ -18,6 +21,23 @@
   background: var(--ink);
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Whiteprint: the same drawing in blue ink on white paper. */
+:root[data-theme='light'] {
+  --blueprint: #f2f7fc;
+  --ink: #ffffff;
+  --ink-raised: #e6eff8;
+  --line: #123a63;
+  --line-dim: #4a6b8c;
+  --grid: #dce8f4;
+  --grid-major: #bcd3ea;
+  --strain: #a15c00;
+  --over: #cf2f1f;
+  --node: #ffffff;
+  --pulse: #123a63;
+  --primary-hover: #0a2340;
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
@@ -69,7 +89,7 @@ button, input, select { font: inherit; color: inherit; }
 .btn:hover:not(:disabled), .scenario select:hover { border-color: var(--line); background: var(--ink-raised); }
 .btn:disabled { cursor: default; opacity: 0.85; }
 .btn--primary { background: var(--line); color: var(--ink); border-color: var(--line); font-weight: 600; }
-.btn--primary:hover:not(:disabled) { background: #fff; color: var(--ink); }
+.btn--primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); color: var(--ink); }
 .btn--hot { border-color: var(--over); color: var(--over); }
 .btn--quiet { border-color: transparent; color: var(--line-dim); padding-left: 0; align-self: flex-start; }
 .btn--quiet:hover:not(:disabled) { color: var(--over); background: transparent; border-color: transparent; }
@@ -101,7 +121,7 @@ button, input, select { font: inherit; color: inherit; }
   padding: 0.55rem 0.7rem 0.6rem;
   border: 1.5px solid var(--line);
   border-radius: 2px;
-  background: color-mix(in srgb, var(--blueprint) 80%, black);
+  background: var(--node);
   overflow: hidden;
   transition: border-color 0.3s;
 }
@@ -133,7 +153,7 @@ button, input, select { font: inherit; color: inherit; }
 .flow--strain { stroke: var(--strain); }
 .flow--over { stroke: var(--over); }
 .flow--selected { stroke: var(--line); stroke-dasharray: 5 4; }
-.pulse { fill: #fff; }
+.pulse { fill: var(--pulse); }
 
 .react-flow__connectionline path, .react-flow__connection-path { stroke: var(--line); stroke-dasharray: 4 4; }
 

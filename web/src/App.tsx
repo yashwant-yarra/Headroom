@@ -44,7 +44,9 @@ function initialDesign(cat: Catalog): Design {
   return initial
 }
 
-export default function App() {
+type ThemeProps = { theme: 'light' | 'dark'; onToggleTheme: () => void }
+
+export default function App(themeProps: ThemeProps) {
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   useEffect(() => {
@@ -54,12 +56,12 @@ export default function App() {
   if (!catalog) return <div className="boot">Loading the simulation engine…</div>
   return (
     <ReactFlowProvider>
-      <Editor catalog={catalog} initial={initialDesign(catalog)} />
+      <Editor catalog={catalog} initial={initialDesign(catalog)} {...themeProps} />
     </ReactFlowProvider>
   )
 }
 
-function Editor({ catalog, initial }: { catalog: Catalog; initial: Design }) {
+function Editor({ catalog, initial, theme, onToggleTheme }: { catalog: Catalog; initial: Design } & ThemeProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<SysNodeT>(initial.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges)
   const [rps, setRps] = useState(initial.rps)
@@ -200,6 +202,9 @@ function Editor({ catalog, initial }: { catalog: Catalog; initial: Design }) {
         <h1 className="wordmark">Headroom</h1>
         <p className="tagline">Draw a system, turn up the traffic, see where it gives.</p>
         <div className="topbar__actions">
+          <button className="btn" aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`} onClick={onToggleTheme}>
+            {theme === 'light' ? 'Dark' : 'Light'}
+          </button>
           <label className="scenario">
             <span className="visually-hidden">Start from an example</span>
             <select
@@ -309,3 +314,4 @@ function Editor({ catalog, initial }: { catalog: Catalog; initial: Design }) {
     </div>
   )
 }
+
