@@ -206,7 +206,9 @@ function SavedDesigns({ account, service, getSnapshot, suggestedName }: LibraryB
             <ul className="design-library__list" aria-label="Saved designs">
               {page.designs.map((design) => (
                 <li key={design.id}>
-                  <a href={savedDesignURL(design.id)}>{design.name}</a>
+                  <a href={savedDesignURL(design.id, design.workspace)}>
+                    {design.name}{design.workspace === 'application' && <small className="design-library__workspace">Application Design</small>}
+                  </a>
                   <time dateTime={design.createdAt.toISOString()}>{dateFormat.format(design.createdAt)}</time>
                   <button type="button" className="btn" aria-label={`Delete ${design.name}`}
                     aria-expanded={pendingDelete?.id === design.id} disabled={action !== null}
@@ -233,7 +235,7 @@ function SavedDesigns({ account, service, getSnapshot, suggestedName }: LibraryB
           </button>}
         </>
       ) : (
-        <p>{getSnapshot ? 'Saved copies will appear here.' : 'Open System Design to start saving designs.'}</p>
+        <p>{getSnapshot ? 'Saved copies will appear here.' : 'Open a design workspace to start saving designs.'}</p>
       )}
     </section>
   )

@@ -36,7 +36,7 @@ export const scenarios: Scenario[] = [
       edges: [edge('users', 'api'), edge('api', 'cache'), edge('api', 'db'), edge('cache', 'db')],
       requestTypes: [
         { id: 'reads', label: 'GET /catalog', weight: 80, routes: [{ from: 'api', to: 'cache' }] },
-        { id: 'writes', label: 'POST /orders', weight: 20, routes: [{ from: 'api', to: 'db' }] },
+        { id: 'writes', label: 'POST /orders', weight: 20, writes: true, routes: [{ from: 'api', to: 'db' }] },
       ],
     }),
   },
@@ -78,7 +78,7 @@ export const scenarios: Scenario[] = [
       ],
       edges: [edge('shoppers', 'api'), edge('api', 'workers'), edge('api', 'orders'), edge('orders', 'workers'), edge('workers', 'db')],
       requestTypes: [{
-        id: 'checkout', label: 'POST /orders', weight: 100, routes: [{ from: 'api', to: 'workers' }],
+        id: 'checkout', label: 'POST /orders', weight: 100, writes: true, routes: [{ from: 'api', to: 'workers' }],
         queueableShare: 0.75, queueRoutes: [{ from: 'api', to: 'orders' }],
       }],
     }),

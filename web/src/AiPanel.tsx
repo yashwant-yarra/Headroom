@@ -158,11 +158,16 @@ const fieldName: Record<string, string> = {
   latencyMs: 'base latency (ms)',
   hitRate: 'hit rate',
   maxBacklog: 'buffer size',
+  maxReplicas: 'autoscaling max replicas',
+  retries: 'retries',
+  timeoutMs: 'timeout (ms)',
+  breakerThreshold: 'circuit breaker threshold',
+  readReplicas: 'read replicas',
 }
 
 function describe(c: Change, labelOf: (id: string) => string) {
   if (c.op === 'set_param') {
-    const v = c.field === 'hitRate' ? `${Math.round(c.value * 100)}%` : c.value.toLocaleString()
+    const v = c.field === 'hitRate' || c.field === 'breakerThreshold' ? `${Math.round(c.value * 100)}%` : c.value.toLocaleString()
     return `Set ${labelOf(c.nodeId)} ${fieldName[c.field] ?? c.field} to ${v}`
   }
   return `Add ${c.label || c.kind} between ${labelOf(c.from)} and ${labelOf(c.to)}`

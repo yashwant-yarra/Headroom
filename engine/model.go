@@ -38,17 +38,34 @@ type Node struct {
 	LatencyMs  float64 `json:"latencyMs,omitempty"`  // service time when idle
 	HitRate    float64 `json:"hitRate,omitempty"`    // cache and CDN: fraction answered without going downstream
 	MaxBacklog float64 `json:"maxBacklog,omitempty"` // requests buffered before dropping; 0 means 1s of capacity
+
+	Degraded    float64 `json:"degraded,omitempty"`    // share of capacity lost; 1 means down
+	TimeoutMs   float64 `json:"timeoutMs,omitempty"`   // callers give up after this; 0 means never
+	Retries     int     `json:"retries,omitempty"`     // callers retry a failed or timed-out call this many times
+	MaxReplicas int     `json:"maxReplicas,omitempty"` // autoscaling ceiling; off unless above Replicas
+	TargetUtil  float64 `json:"targetUtil,omitempty"`  // autoscaling target utilization; 0 means 0.7
+	ScaleDelayS float64 `json:"scaleDelayS,omitempty"` // seconds over (or under) target before scaling; 0 means 30
+
+	BreakerThreshold float64 `json:"breakerThreshold,omitempty"` // failure share that opens the circuit breaker; 0 means none
+	BreakerCooldownS float64 `json:"breakerCooldownS,omitempty"` // seconds the breaker stays open; 0 means 10
+	WarmupS          float64 `json:"warmupS,omitempty"`          // cache and CDN: seconds from empty to full hit rate; 0 means always warm
+	ReadReplicas     int     `json:"readReplicas,omitempty"`     // database: replicas that serve reads only
 }
 
 type Edge struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From      string  `json:"from"`
+	To        string  `json:"to"`
+	LatencyMs float64 `json:"latencyMs,omitempty"` // network time on this connection
 }
+
+// key identifies a connection by its ends, so routes match edges whatever their latency.
+func (e Edge) key() Edge { return Edge{From: e.From, To: e.To} }
 
 type RequestType struct {
 	ID             string  `json:"id"`
 	Label          string  `json:"label"`
 	Weight         float64 `json:"weight"`
+	Writes         bool    `json:"writes,omitempty"` // writes can't use database read replicas
 	Routes         []Edge  `json:"routes,omitempty"` // outgoing edges to use at sources listed here
 	QueueableShare float64 `json:"queueableShare,omitempty"`
 	QueueRoutes    []Edge  `json:"queueRoutes,omitempty"` // per-component overrides of Routes for queueable requests
@@ -89,6 +106,10 @@ func (g Graph) Validate() error {
 		for name, v := range map[string]struct{ v, max float64 }{
 			"rps": {n.RPS, 1e6}, "capacity": {n.Capacity, 1e7}, "latencyMs": {n.LatencyMs, 1e4},
 			"hitRate": {n.HitRate, 1}, "maxBacklog": {n.MaxBacklog, 1e7}, "replicas": {float64(n.Replicas), 1000},
+			"degraded": {n.Degraded, 1}, "timeoutMs": {n.TimeoutMs, 1e5}, "retries": {float64(n.Retries), 10},
+			"maxReplicas": {float64(n.MaxReplicas), 1000}, "targetUtil": {n.TargetUtil, 1}, "scaleDelayS": {n.ScaleDelayS, 600},
+			"breakerThreshold": {n.BreakerThreshold, 1}, "breakerCooldownS": {n.BreakerCooldownS, 600},
+			"warmupS": {n.WarmupS, 3600}, "readReplicas": {float64(n.ReadReplicas), 100},
 		} {
 			if math.IsNaN(v.v) || v.v < 0 || v.v > v.max {
 				return fmt.Errorf("node %q: %s out of range [0, %g]", n.ID, name, v.max)
@@ -109,10 +130,13 @@ func (g Graph) Validate() error {
 		if kinds[e.To] == Client {
 			return fmt.Errorf("edge %s->%s sends traffic to a client", e.From, e.To)
 		}
-		if seenEdges[e] {
+		if math.IsNaN(e.LatencyMs) || e.LatencyMs < 0 || e.LatencyMs > 1e4 {
+			return fmt.Errorf("edge %s->%s: latencyMs out of range [0, 10000]", e.From, e.To)
+		}
+		if seenEdges[e.key()] {
 			return fmt.Errorf("duplicate edge %s->%s", e.From, e.To)
 		}
-		seenEdges[e] = true
+		seenEdges[e.key()] = true
 	}
 	if err := validateRequestTypes(g.RequestTypes, seenEdges); err != nil {
 		return err
@@ -147,10 +171,10 @@ func validateRequestTypes(types []RequestType, edges map[Edge]bool) error {
 			}
 			seen := make(map[Edge]bool, len(routes))
 			for _, route := range routes {
-				if !edges[route] || seen[route] {
+				if !edges[route.key()] || seen[route.key()] {
 					return fmt.Errorf("request type %q has an unknown or repeated route %s->%s", req.ID, route.From, route.To)
 				}
-				seen[route] = true
+				seen[route.key()] = true
 			}
 		}
 	}

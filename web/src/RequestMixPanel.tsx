@@ -79,6 +79,11 @@ export function RequestMixPanel({ types, edges, rps, live, labelOf, onChange }: 
           onChange={(e) => patch({ weight: Math.min(1000, Math.max(minWeight, Number(e.target.value) || 0)) })} />
         <small className="field__hint">Weights are relative. Weights of 80 and 20 give each type 80% and 20% of the total traffic.</small>
       </label>
+      <label className={`shape__opt${current.writes ? ' shape__opt--on' : ''}`}>
+        <input type="checkbox" checked={!!current.writes} onChange={(e) => patch({ writes: e.target.checked || undefined })} />
+        <span>Writes data</span>
+      </label>
+      <small className="field__hint">Writes go to a database's primary. Other requests can use its read replicas.</small>
       <label className="field">
         Queueable share (%)
         <input type="number" min={0} max={100} step="any" value={Number((queueableShare * 100).toFixed(6))}

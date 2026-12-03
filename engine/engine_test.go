@@ -21,7 +21,7 @@ func monolith(rps float64, replicas int) Graph {
 			node("app", Server, func(n *Node) { n.Replicas = replicas }), // 300 rps each
 			node("db", Database, nil),                                    // 500 rps
 		},
-		Edges: []Edge{{"u", "app"}, {"app", "db"}},
+		Edges: []Edge{{From: "u", To: "app"}, {From: "app", To: "db"}},
 	}
 }
 
@@ -67,13 +67,13 @@ func TestCacheCutsDatabaseLoad(t *testing.T) {
 			node("cache", Cache, nil), // 80% hits
 			node("db", Database, nil),
 		},
-		Edges: []Edge{{"u", "app"}, {"app", "cache"}, {"cache", "db"}},
+		Edges: []Edge{{From: "u", To: "app"}, {From: "app", To: "cache"}, {From: "cache", To: "db"}},
 	}
 	st := settle(t, g, 5)
 	if got := st.Nodes["db"].In; math.Abs(got-200) > 1e-6 {
 		t.Fatalf("db should see 20%% misses (200 rps), got %v", got)
 	}
-	g.Edges = []Edge{{"u", "app"}, {"app", "db"}} // remove the cache
+	g.Edges = []Edge{{From: "u", To: "app"}, {From: "app", To: "db"}} // remove the cache
 	if st := settle(t, g, 5); st.Nodes["db"].Util <= 1 || st.ErrorRate == 0 {
 		t.Fatalf("db without cache should saturate, got util=%v", st.Nodes["db"].Util)
 	}
@@ -82,7 +82,7 @@ func TestCacheCutsDatabaseLoad(t *testing.T) {
 func TestLoadBalancerSplits(t *testing.T) {
 	g := Graph{
 		Nodes: []Node{node("u", Client, func(n *Node) { n.RPS = 400 }), node("lb", LoadBalancer, nil), node("a", Server, nil), node("b", Server, nil)},
-		Edges: []Edge{{"u", "lb"}, {"lb", "a"}, {"lb", "b"}},
+		Edges: []Edge{{From: "u", To: "lb"}, {From: "lb", To: "a"}, {From: "lb", To: "b"}},
 	}
 	st := settle(t, g, 2)
 	if st.Nodes["a"].In != 200 || st.Nodes["b"].In != 200 {
@@ -93,11 +93,11 @@ func TestLoadBalancerSplits(t *testing.T) {
 func TestQueueAbsorbsSpike(t *testing.T) {
 	direct := Graph{
 		Nodes: []Node{node("u", Client, nil), node("w", Server, nil)},
-		Edges: []Edge{{"u", "w"}},
+		Edges: []Edge{{From: "u", To: "w"}},
 	}
 	queued := Graph{
 		Nodes: []Node{node("u", Client, nil), node("q", Queue, func(n *Node) { n.Capacity = 300 }), node("w", Server, nil)},
-		Edges: []Edge{{"u", "q"}, {"q", "w"}},
+		Edges: []Edge{{From: "u", To: "q"}, {From: "q", To: "w"}},
 	}
 	spike := Profile{Type: "spike", StartRPS: 100, PeakRPS: 1000, DurationS: 30}
 	rd, err := Run(direct, spike)
@@ -138,7 +138,7 @@ func TestRampFindsBreakingPoint(t *testing.T) {
 func TestCDNCutsOriginLoad(t *testing.T) {
 	g := Graph{
 		Nodes: []Node{node("u", Client, func(n *Node) { n.RPS = 2000 }), node("cdn", CDN, nil), node("app", Server, nil)},
-		Edges: []Edge{{"u", "cdn"}, {"cdn", "app"}},
+		Edges: []Edge{{From: "u", To: "cdn"}, {From: "cdn", To: "app"}},
 	}
 	st := settle(t, g, 5)
 	if in := st.Nodes["app"].In; math.Abs(in-200) > 1 { // 10% misses
@@ -158,7 +158,7 @@ func TestRateLimiterRejectsExcessAndProtectsDownstream(t *testing.T) {
 			node("a", Server, func(n *Node) { n.Replicas = 2 }), // 600 each side
 			node("b", Server, func(n *Node) { n.Replicas = 2 }),
 		},
-		Edges: []Edge{{"u", "rl"}, {"rl", "gw"}, {"gw", "a"}, {"gw", "b"}},
+		Edges: []Edge{{From: "u", To: "rl"}, {From: "rl", To: "gw"}, {From: "gw", To: "a"}, {From: "gw", To: "b"}},
 	}
 	st := settle(t, g, tick)
 	if d := st.Nodes["rl"].Dropped; math.Abs(d-500) > 5 {
@@ -185,7 +185,7 @@ func TestFanOutCountsRequestOutcome(t *testing.T) {
 	limiter := func(n *Node) { n.Capacity = 100 }
 	g := Graph{
 		Nodes: []Node{node("u", Client, nil), node("app", Server, nil), node("a", RateLimiter, limiter), node("b", RateLimiter, limiter)},
-		Edges: []Edge{{"u", "app"}, {"app", "a"}, {"app", "b"}},
+		Edges: []Edge{{From: "u", To: "app"}, {From: "app", To: "a"}, {From: "app", To: "b"}},
 	}
 	st := settle(t, g, tick)
 	if st.Throughput != 50 || st.ErrorRate != 0.75 {
@@ -222,10 +222,10 @@ func TestRequestMixRoutesTrafficThroughSharedCapacity(t *testing.T) {
 			node("reads", RateLimiter, func(n *Node) { n.Capacity = 400 }),
 			node("db", Database, nil),
 		},
-		Edges: []Edge{{"u", "api"}, {"api", "reads"}, {"api", "db"}, {"reads", "db"}},
+		Edges: []Edge{{From: "u", To: "api"}, {From: "api", To: "reads"}, {From: "api", To: "db"}, {From: "reads", To: "db"}},
 		RequestTypes: []RequestType{
-			{ID: "read", Label: "Reads", Weight: 80, Routes: []Edge{{"api", "reads"}}},
-			{ID: "write", Label: "Writes", Weight: 20, Routes: []Edge{{"api", "db"}}},
+			{ID: "read", Label: "Reads", Weight: 80, Routes: []Edge{{From: "api", To: "reads"}}},
+			{ID: "write", Label: "Writes", Weight: 20, Routes: []Edge{{From: "api", To: "db"}}},
 		},
 	}
 	st := settle(t, g, tick)
@@ -253,10 +253,10 @@ func TestQueuedRequestsKeepTheirRoutesWhileDraining(t *testing.T) {
 			node("q", Queue, func(n *Node) { n.Capacity = 100 }),
 			node("a", Server, nil), node("b", Server, nil),
 		},
-		Edges: []Edge{{"u", "q"}, {"q", "a"}, {"q", "b"}},
+		Edges: []Edge{{From: "u", To: "q"}, {From: "q", To: "a"}, {From: "q", To: "b"}},
 		RequestTypes: []RequestType{
-			{ID: "a", Weight: 80, Routes: []Edge{{"q", "a"}}},
-			{ID: "b", Weight: 20, Routes: []Edge{{"q", "b"}}},
+			{ID: "a", Weight: 80, Routes: []Edge{{From: "q", To: "a"}}},
+			{ID: "b", Weight: 20, Routes: []Edge{{From: "q", To: "b"}}},
 		},
 	}
 	s, err := New(g)
@@ -273,7 +273,7 @@ func TestQueuedRequestsKeepTheirRoutesWhileDraining(t *testing.T) {
 
 func TestRequestMixRejectsInvalidRoutesAndWeights(t *testing.T) {
 	g := monolith(100, 1)
-	g.RequestTypes = []RequestType{{ID: "read", Weight: 1, Routes: []Edge{{"app", "u"}}}}
+	g.RequestTypes = []RequestType{{ID: "read", Weight: 1, Routes: []Edge{{From: "app", To: "u"}}}}
 	if err := g.Validate(); err == nil {
 		t.Fatal("unknown request route should be rejected")
 	}
@@ -294,10 +294,10 @@ func TestQueueableShareAcknowledgesBeforeWorkersAndRejectsOverflow(t *testing.T)
 					node("q", kind, func(n *Node) { n.Capacity, n.MaxBacklog = 50, 10 }),
 					node("worker", RateLimiter, func(n *Node) { n.Capacity = 60 }),
 				},
-				Edges: []Edge{{"u", "api"}, {"api", "worker"}, {"api", "q"}, {"q", "worker"}},
+				Edges: []Edge{{From: "u", To: "api"}, {From: "api", To: "worker"}, {From: "api", To: "q"}, {From: "q", To: "worker"}},
 				RequestTypes: []RequestType{{
 					ID: "order", Weight: 100, QueueableShare: 0.75,
-					Routes: []Edge{{"api", "worker"}}, QueueRoutes: []Edge{{"api", "q"}},
+					Routes: []Edge{{From: "api", To: "worker"}}, QueueRoutes: []Edge{{From: "api", To: "q"}},
 				}},
 			}
 			s, err := New(g)
@@ -348,7 +348,7 @@ func TestPubSubDeliversToEverySubscriber(t *testing.T) {
 			node("a", Server, nil),
 			node("b", Server, func(n *Node) { n.Service = "aws.lambda" }),
 		},
-		Edges: []Edge{{"u", "topic"}, {"topic", "a"}, {"topic", "b"}},
+		Edges: []Edge{{From: "u", To: "topic"}, {From: "topic", To: "a"}, {From: "topic", To: "b"}},
 	}
 	st := settle(t, g, 5)
 	for _, id := range []string{"a", "b"} {
@@ -360,9 +360,9 @@ func TestPubSubDeliversToEverySubscriber(t *testing.T) {
 
 func TestValidateRejectsBadGraphs(t *testing.T) {
 	cases := map[string]Graph{
-		"cycle":     {Nodes: []Node{node("a", Server, nil), node("b", Server, nil)}, Edges: []Edge{{"a", "b"}, {"b", "a"}}},
+		"cycle":     {Nodes: []Node{node("a", Server, nil), node("b", Server, nil)}, Edges: []Edge{{From: "a", To: "b"}, {From: "b", To: "a"}}},
 		"unknown":   {Nodes: []Node{{ID: "x", Kind: "mainframe", Capacity: 1}}},
-		"dangling":  {Nodes: []Node{node("a", Server, nil)}, Edges: []Edge{{"a", "zzz"}}},
+		"dangling":  {Nodes: []Node{node("a", Server, nil)}, Edges: []Edge{{From: "a", To: "zzz"}}},
 		"negative":  {Nodes: []Node{node("a", Server, func(n *Node) { n.Capacity = -1 })}},
 		"duplicate": {Nodes: []Node{node("a", Server, nil), node("a", Database, nil)}},
 		"hitrate":   {Nodes: []Node{node("c", Cache, func(n *Node) { n.HitRate = 1.5 })}},
@@ -371,6 +371,205 @@ func TestValidateRejectsBadGraphs(t *testing.T) {
 	for name, g := range cases {
 		if err := g.Validate(); err == nil {
 			t.Errorf("%s: expected error", name)
+		}
+	}
+}
+
+func twinServers(rps float64, mod func(*Node)) Graph {
+	return Graph{
+		Nodes: []Node{
+			node("u", Client, func(n *Node) { n.RPS = rps }),
+			node("lb", LoadBalancer, nil),
+			node("a", Server, mod),
+			node("b", Server, nil),
+		},
+		Edges: []Edge{{From: "u", To: "lb"}, {From: "lb", To: "a"}, {From: "lb", To: "b"}},
+	}
+}
+
+func TestDownNodeIsRoutedAround(t *testing.T) {
+	st := settle(t, twinServers(250, func(n *Node) { n.Degraded = 1 }), 5)
+	if st.ErrorRate != 0 || st.Nodes["a"].In != 0 || math.Abs(st.Nodes["b"].In-250) > 1e-6 {
+		t.Fatalf("load balancer should skip the down server: err=%v a=%v b=%v", st.ErrorRate, st.Nodes["a"].In, st.Nodes["b"].In)
+	}
+	g := monolith(200, 1)
+	g.Nodes[2].Degraded = 1 // the only database
+	if st := settle(t, g, 5); st.ErrorRate < 0.99 {
+		t.Fatalf("a down database should fail everything, got err=%v", st.ErrorRate)
+	}
+}
+
+func TestRetriesAmplifyLoadOnOverloadedNode(t *testing.T) {
+	g := monolith(450, 1) // app saturates at 300
+	plain := settle(t, g, 10)
+	g.Nodes[1].Retries = 3
+	retried := settle(t, g, 10)
+	if retried.Nodes["app"].In <= plain.Nodes["app"].In || retried.Nodes["app"].Retried <= 0 {
+		t.Fatalf("retries should add load: in %v -> %v, retried %v", plain.Nodes["app"].In, retried.Nodes["app"].In, retried.Nodes["app"].Retried)
+	}
+}
+
+func TestTimeoutBelowLatencyFails(t *testing.T) {
+	g := monolith(100, 1)
+	g.Nodes[1].TimeoutMs = 10 // app alone takes 20ms
+	if st := settle(t, g, 5); st.ErrorRate <= 0 {
+		t.Fatalf("expected timeouts to fail requests, got %+v", st)
+	}
+}
+
+func TestAutoscalingAddsReplicasAndRecovers(t *testing.T) {
+	g := monolith(450, 1)
+	g.Nodes[1].MaxReplicas, g.Nodes[1].ScaleDelayS, g.Nodes[1].MaxBacklog = 4, 2, 30
+	g.Nodes[2].Capacity = 5000
+	s, err := New(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var early, late State
+	for i := 0; i < 100; i++ {
+		st := s.Step(tick)
+		if i == 18 { // backlog full, before the 2s scale delay
+			early = st
+		}
+		late = st
+	}
+	if early.ErrorRate == 0 || late.Nodes["app"].Replicas < 2 || late.ErrorRate != 0 {
+		t.Fatalf("expected errors, then scale-out and recovery: early err=%v, late replicas=%v err=%v",
+			early.ErrorRate, late.Nodes["app"].Replicas, late.ErrorRate)
+	}
+}
+
+func TestTailLatencyIsOrdered(t *testing.T) {
+	st := settle(t, monolith(280, 1), 5)
+	if !(st.P99Ms >= st.P95Ms && st.P95Ms >= st.LatencyMs && st.P99Ms > st.LatencyMs) {
+		t.Fatalf("want p99 >= p95 >= mean, got %v %v %v", st.P99Ms, st.P95Ms, st.LatencyMs)
+	}
+}
+
+func TestOutageWindowInLoadTest(t *testing.T) {
+	g := twinServers(100, nil)
+	g.Edges = []Edge{{From: "u", To: "lb"}, {From: "lb", To: "a"}} // no redundancy
+	r, err := Run(g, Profile{Type: "soak", PeakRPS: 100, DurationS: 30, Outage: &Outage{Node: "a", AtS: 10, ForS: 5}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.MaxErrorRate < 0.99 || r.Series[len(r.Series)-1].ErrorRate != 0 {
+		t.Fatalf("expected full outage then recovery: max err %v, final %+v", r.MaxErrorRate, r.Series[len(r.Series)-1])
+	}
+	if _, err := Run(g, Profile{Type: "soak", PeakRPS: 100, DurationS: 30, Outage: &Outage{Node: "u", AtS: 1, ForS: 1}}); err == nil {
+		t.Fatal("an outage on a client should be rejected")
+	}
+}
+
+func TestValidateRejectsBadResilienceFields(t *testing.T) {
+	for _, mod := range []func(*Node){
+		func(n *Node) { n.Degraded = 1.5 },
+		func(n *Node) { n.Retries = 11 },
+		func(n *Node) { n.TimeoutMs = -1 },
+		func(n *Node) { n.TargetUtil = 2 },
+	} {
+		g := monolith(100, 1)
+		mod(&g.Nodes[1])
+		if err := g.Validate(); err == nil {
+			t.Fatalf("expected an error for %+v", g.Nodes[1])
+		}
+	}
+}
+
+func TestBreakerStopsRetryStorm(t *testing.T) {
+	g := monolith(800, 3) // app 900 rps, db 500 rps: the database is the bottleneck
+	g.Nodes[2].Retries = 3
+	storm := settle(t, g, 10)
+	g.Nodes[2].BreakerThreshold, g.Nodes[2].BreakerCooldownS = 0.2, 5
+	s, err := New(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawOpen bool
+	var st State
+	for i := 0; i < 100; i++ {
+		st = s.Step(tick)
+		sawOpen = sawOpen || st.Nodes["db"].BreakerOpen
+	}
+	if !sawOpen || st.Nodes["db"].In-st.Nodes["db"].Dropped >= storm.Nodes["db"].In {
+		t.Fatalf("breaker should open and cut admitted load: open=%v admitted=%v storm=%v",
+			sawOpen, st.Nodes["db"].In-st.Nodes["db"].Dropped, storm.Nodes["db"].In)
+	}
+}
+
+func TestColdCacheWarmsAndOutageEmptiesIt(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{
+			node("u", Client, func(n *Node) { n.RPS = 400 }),
+			node("cache", Cache, func(n *Node) { n.WarmupS = 5 }),
+			node("db", Database, func(n *Node) { n.Capacity = 1e4 }),
+		},
+		Edges: []Edge{{From: "u", To: "cache"}, {From: "cache", To: "db"}},
+	}
+	s, err := New(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cold := s.Step(tick)
+	for i := 0; i < 60; i++ {
+		s.Step(tick)
+	}
+	warm := s.Step(tick)
+	if cold.Nodes["db"].In <= warm.Nodes["db"].In || math.Abs(warm.Nodes["cache"].HitRate-0.8) > 1e-9 {
+		t.Fatalf("cold cache should pass more to the db: cold=%v warm=%v hit=%v", cold.Nodes["db"].In, warm.Nodes["db"].In, warm.Nodes["cache"].HitRate)
+	}
+	s.SetDegraded("cache", 1)
+	s.Step(tick)
+	s.SetDegraded("cache", 0)
+	if again := s.Step(tick); again.Nodes["cache"].HitRate > 0.1 {
+		t.Fatalf("a restarted cache should be cold, hit=%v", again.Nodes["cache"].HitRate)
+	}
+}
+
+func TestEdgeLatencyAddsToResponseTime(t *testing.T) {
+	g := monolith(100, 1)
+	near := settle(t, g, 2)
+	g.Edges[1].LatencyMs = 80
+	far := settle(t, g, 2)
+	if math.Abs(far.LatencyMs-near.LatencyMs-80) > 1e-6 || far.P99Ms <= near.P99Ms {
+		t.Fatalf("80ms edge should add 80ms: %v -> %v, p99 %v -> %v", near.LatencyMs, far.LatencyMs, near.P99Ms, far.P99Ms)
+	}
+	g.RequestTypes = []RequestType{{ID: "r", Label: "R", Weight: 1, Routes: []Edge{{From: "app", To: "db"}}}}
+	if err := g.Validate(); err != nil {
+		t.Fatalf("routes should match edges that carry latency: %v", err)
+	}
+	g.Edges = append(g.Edges, Edge{From: "app", To: "db"})
+	if g.Validate() == nil {
+		t.Fatal("duplicate edge with different latency should be rejected")
+	}
+}
+
+func TestReadReplicasServeReadsOnly(t *testing.T) {
+	mix := func(writes bool) Graph {
+		g := monolith(900, 5) // db primary 500 rps
+		g.Nodes[2].ReadReplicas = 2
+		g.RequestTypes = []RequestType{{ID: "q", Label: "Q", Weight: 1, Writes: writes}}
+		return g
+	}
+	if st := settle(t, mix(false), 5); st.ErrorRate != 0 {
+		t.Fatalf("reads should spread over replicas, got err=%v", st.ErrorRate)
+	}
+	if st := settle(t, mix(true), 5); st.Nodes["db"].Util < 1 || st.ErrorRate == 0 {
+		t.Fatalf("writes should still saturate the primary, got util=%v err=%v", st.Nodes["db"].Util, st.ErrorRate)
+	}
+}
+
+func TestValidateRejectsBadRound2Fields(t *testing.T) {
+	for _, mod := range []func(*Graph){
+		func(g *Graph) { g.Nodes[1].BreakerThreshold = 2 },
+		func(g *Graph) { g.Nodes[1].WarmupS = -1 },
+		func(g *Graph) { g.Nodes[2].ReadReplicas = 101 },
+		func(g *Graph) { g.Edges[0].LatencyMs = 2e4 },
+	} {
+		g := monolith(100, 1)
+		mod(&g)
+		if g.Validate() == nil {
+			t.Fatalf("expected an error for %+v", g)
 		}
 	}
 }

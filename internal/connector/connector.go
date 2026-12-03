@@ -29,6 +29,22 @@ type Design struct {
 	Edges        [][2]string
 	RPS          float64
 	RequestTypes []engine.RequestType
+	placements   []edgePlacement
+	latencies    []edgeLatency
+	slo          json.RawMessage // the web app's load-test targets, carried as is
+}
+
+type edgeLatency struct {
+	From string  `json:"from"`
+	To   string  `json:"to"`
+	Ms   float64 `json:"ms"`
+}
+
+type edgePlacement struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Bottom bool   `json:"bottom,omitempty"`
+	Top    bool   `json:"top,omitempty"`
 }
 
 type PNode struct {
@@ -47,6 +63,9 @@ type packed struct {
 	E [][2]string          `json:"e"`
 	R float64              `json:"r"`
 	Q []engine.RequestType `json:"q,omitempty"`
+	H []edgePlacement      `json:"h,omitempty"`
+	L []edgeLatency        `json:"l,omitempty"`
+	O json.RawMessage      `json:"o,omitempty"`
 }
 
 // Decode reads a full share link, a "#d=..." fragment, or the bare value.
@@ -73,7 +92,7 @@ func Decode(link string) (Design, error) {
 	if p.R < 0 || p.R > 1e6 {
 		return Design{}, errors.New("share link traffic must be 0..1e6 requests per second")
 	}
-	d := Design{Edges: p.E, RPS: p.R, RequestTypes: p.Q}
+	d := Design{Edges: p.E, RPS: p.R, RequestTypes: p.Q, placements: p.H, latencies: p.L, slo: p.O}
 	ids := make(map[string]bool, len(p.N))
 	for _, n := range p.N {
 		var pn PNode
@@ -95,7 +114,7 @@ func Decode(link string) (Design, error) {
 
 // Encode returns the "d" value the web app reads from #d=.
 func (d Design) Encode() (string, error) {
-	p := packed{E: d.Edges, R: d.RPS, Q: d.RequestTypes}
+	p := packed{E: d.Edges, R: d.RPS, Q: d.RequestTypes, H: d.placements, L: d.latencies, O: d.slo}
 	if p.E == nil {
 		p.E = [][2]string{}
 	}
@@ -135,7 +154,13 @@ func (d Design) Graph() engine.Graph {
 		g.Nodes = append(g.Nodes, p)
 	}
 	for _, e := range d.Edges {
-		g.Edges = append(g.Edges, engine.Edge{From: e[0], To: e[1]})
+		edge := engine.Edge{From: e[0], To: e[1]}
+		for _, l := range d.latencies {
+			if l.From == e[0] && l.To == e[1] {
+				edge.LatencyMs = l.Ms
+			}
+		}
+		g.Edges = append(g.Edges, edge)
 	}
 	return g
 }
@@ -144,6 +169,8 @@ func (d Design) Graph() engine.Graph {
 func (d Design) Apply(changes []ai.Change) (Design, int) {
 	nodes := append([]PNode(nil), d.Nodes...)
 	edges := append([][2]string(nil), d.Edges...)
+	placements := slices.Clone(d.placements)
+	latencies := slices.Clone(d.latencies)
 	requests := slices.Clone(d.RequestTypes)
 	for i := range requests {
 		requests[i].Routes = slices.Clone(requests[i].Routes)
@@ -185,6 +212,16 @@ func (d Design) Apply(changes []ai.Change) (Design, int) {
 				p.HitRate = min(1, v)
 			case "maxBacklog":
 				p.MaxBacklog = v
+			case "maxReplicas":
+				p.MaxReplicas = int(math.Round(min(v, 1001)))
+			case "retries":
+				p.Retries = int(math.Round(min(v, 11)))
+			case "timeoutMs":
+				p.TimeoutMs = v
+			case "breakerThreshold":
+				p.BreakerThreshold = v
+			case "readReplicas":
+				p.ReadReplicas = int(math.Round(min(v, 101)))
 			default:
 				skipped++
 				continue
@@ -218,6 +255,23 @@ func (d Design) Apply(changes []ai.Change) (Design, int) {
 			nodeCount++
 			edges = slices.Delete(edges, ei, ei+1)
 			edges = append(edges, [2]string{c.From, id}, [2]string{id, c.To})
+			if pi := slices.IndexFunc(placements, func(p edgePlacement) bool {
+				return p.From == c.From && p.To == c.To
+			}); pi >= 0 {
+				p := placements[pi]
+				placements = slices.Delete(placements, pi, pi+1)
+				if p.Bottom {
+					placements = append(placements, edgePlacement{From: c.From, To: id, Bottom: true})
+				}
+				if p.Top {
+					placements = append(placements, edgePlacement{From: id, To: c.To, Top: true})
+				}
+			}
+			for li := range latencies {
+				if latencies[li].From == c.From && latencies[li].To == c.To {
+					latencies[li].To = id // the network hop stays on the caller's side
+				}
+			}
 			for _, req := range requests {
 				for _, routes := range [][]engine.Edge{req.Routes, req.QueueRoutes} {
 					if ri := slices.Index(routes, engine.Edge{From: c.From, To: c.To}); ri >= 0 {
@@ -229,7 +283,7 @@ func (d Design) Apply(changes []ai.Change) (Design, int) {
 			skipped++
 		}
 	}
-	return Design{Nodes: nodes, Edges: edges, RPS: d.RPS, RequestTypes: requests}, skipped
+	return Design{Nodes: nodes, Edges: edges, RPS: d.RPS, RequestTypes: requests, placements: placements, latencies: latencies, slo: d.slo}, skipped
 }
 
 const instructions = `Headroom is a system design load simulator. People draw a design, press Share, and give you the link.
@@ -258,7 +312,7 @@ type TestOut struct {
 
 type FixIn struct {
 	Link    string      `json:"link" jsonschema:"the Headroom share link to change"`
-	Changes []ai.Change `json:"changes" jsonschema:"op set_param: nodeId, field (capacity, replicas, latencyMs, hitRate or maxBacklog), value. op insert_between: kind (loadbalancer, gateway, ratelimiter, server, cache, cdn, queue, pubsub, database, search or storage), label, from, to of an existing edge. Fill unused fields with empty strings or 0."`
+	Changes []ai.Change `json:"changes" jsonschema:"op set_param: nodeId, field (capacity, replicas, latencyMs, hitRate, maxBacklog, maxReplicas, retries, timeoutMs, breakerThreshold or readReplicas), value. op insert_between: kind (loadbalancer, gateway, ratelimiter, server, cache, cdn, queue, pubsub, database, search or storage), label, from, to of an existing edge. Fill unused fields with empty strings or 0."`
 	Profile *ProfileIn  `json:"profile,omitempty" jsonschema:"the same traffic you tested before; omit for the default ramp"`
 }
 

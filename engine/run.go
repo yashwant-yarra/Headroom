@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"math"
+	"slices"
 )
 
 type Profile struct {
@@ -10,6 +11,13 @@ type Profile struct {
 	StartRPS  float64 `json:"startRps"`
 	PeakRPS   float64 `json:"peakRps"`
 	DurationS float64 `json:"durationS"`
+	Outage    *Outage `json:"outage,omitempty"` // take one component down for part of the test
+}
+
+type Outage struct {
+	Node string  `json:"node"`
+	AtS  float64 `json:"atS"`
+	ForS float64 `json:"forS"`
 }
 
 type Sample struct {
@@ -18,6 +26,7 @@ type Sample struct {
 	Throughput float64 `json:"throughput"`
 	ErrorRate  float64 `json:"errorRate"`
 	LatencyMs  float64 `json:"latencyMs"`
+	P99Ms      float64 `json:"p99Ms"`
 }
 
 type RequestReport struct {
@@ -34,6 +43,7 @@ type RequestSummary struct {
 	PeakRPS         float64 `json:"peakRps"`
 	MaxErrorRate    float64 `json:"maxErrorRate"`
 	PeakLatencyMs   float64 `json:"peakLatencyMs"`
+	PeakP99Ms       float64 `json:"peakP99Ms"`
 	FinalThroughput float64 `json:"finalThroughput"`
 }
 
@@ -41,6 +51,7 @@ func (r *RequestSummary) record(m RequestMetrics) {
 	r.PeakRPS = max(r.PeakRPS, m.RPS)
 	r.MaxErrorRate = max(r.MaxErrorRate, m.ErrorRate)
 	r.PeakLatencyMs = max(r.PeakLatencyMs, m.LatencyMs)
+	r.PeakP99Ms = max(r.PeakP99Ms, m.P99Ms)
 	r.FinalThroughput = m.Throughput
 }
 
@@ -54,6 +65,8 @@ type Report struct {
 	BreakingAtS     float64            `json:"breakingAtS,omitempty"`
 	MaxErrorRate    float64            `json:"maxErrorRate"`
 	PeakLatencyMs   float64            `json:"peakLatencyMs"`
+	PeakP99Ms       float64            `json:"peakP99Ms"`
+	PeakReplicas    map[string]float64 `json:"peakReplicas,omitempty"` // autoscaled components only
 	FinalLatencyMs  float64            `json:"finalLatencyMs"`
 	FinalThroughput float64            `json:"finalThroughput"`
 	RequestTypes    []RequestReport    `json:"requestTypes,omitempty"`
@@ -77,6 +90,9 @@ func (p Profile) Validate() error {
 		if math.IsNaN(v) || v < 0 || v > 1e6 {
 			return fmt.Errorf("rps must be 0..1e6")
 		}
+	}
+	if o := p.Outage; o != nil && (math.IsNaN(o.AtS) || math.IsNaN(o.ForS) || o.AtS < 0 || o.ForS <= 0 || o.AtS >= p.DurationS) {
+		return fmt.Errorf("outage must start within the test and last more than 0s")
 	}
 	return nil
 }
@@ -105,6 +121,13 @@ func Run(g Graph, p Profile) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	outage := -1
+	if p.Outage != nil {
+		outage = slices.IndexFunc(g.Nodes, func(n Node) bool { return n.ID == p.Outage.Node })
+		if outage < 0 || g.Nodes[outage].Kind == Client {
+			return Report{}, fmt.Errorf("outage node %q is not a component in the graph", p.Outage.Node)
+		}
+	}
 	r := Report{Profile: p, PeakUtil: map[string]float64{}}
 	for i, req := range g.RequestTypes {
 		summary := RequestReport{ID: req.ID, Label: req.Label, Share: s.lanes[i].share, QueueableShare: req.QueueableShare}
@@ -125,10 +148,24 @@ func Run(g Graph, p Profile) (Report, error) {
 		}
 		target := p.target(t)
 		s.SetTotalRPS(target)
+		if outage >= 0 {
+			o := p.Outage
+			if t > o.AtS && t <= o.AtS+o.ForS {
+				s.SetDegraded(o.Node, 1)
+			} else {
+				s.SetDegraded(o.Node, g.Nodes[outage].Degraded)
+			}
+		}
 		st = s.Step(dt)
 		for _, n := range g.Nodes {
 			u := st.Nodes[n.ID].Util
 			r.PeakUtil[n.ID] = math.Max(r.PeakUtil[n.ID], u)
+			if n.MaxReplicas > baseReplicas(n) {
+				if r.PeakReplicas == nil {
+					r.PeakReplicas = map[string]float64{}
+				}
+				r.PeakReplicas[n.ID] = math.Max(r.PeakReplicas[n.ID], st.Nodes[n.ID].Replicas)
+			}
 			if r.FirstSaturated == "" && n.Kind != Client && u >= 1 {
 				r.FirstSaturated, r.SaturatedAtRPS = n.ID, st.ClientRPS
 			}
@@ -138,6 +175,7 @@ func Run(g Graph, p Profile) (Report, error) {
 		}
 		r.MaxErrorRate = math.Max(r.MaxErrorRate, st.ErrorRate)
 		r.PeakLatencyMs = math.Max(r.PeakLatencyMs, st.LatencyMs)
+		r.PeakP99Ms = math.Max(r.PeakP99Ms, st.P99Ms)
 		for i := range r.RequestTypes {
 			req := &r.RequestTypes[i]
 			m := st.Requests[req.ID]
@@ -148,7 +186,7 @@ func Run(g Graph, p Profile) (Report, error) {
 			}
 		}
 		if k%int(math.Round(1/tick)) == 0 || t == p.DurationS || (p.Type == "spike" && (k == 1 || target != lastTarget)) {
-			r.Series = append(r.Series, Sample{T: t, RPS: st.ClientRPS, Throughput: st.Throughput, ErrorRate: st.ErrorRate, LatencyMs: st.LatencyMs})
+			r.Series = append(r.Series, Sample{T: t, RPS: st.ClientRPS, Throughput: st.Throughput, ErrorRate: st.ErrorRate, LatencyMs: st.LatencyMs, P99Ms: st.P99Ms})
 		}
 		lastTarget = target
 	}

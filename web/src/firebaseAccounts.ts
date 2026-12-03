@@ -5,6 +5,7 @@ import {
   type QueryDocumentSnapshot,
 } from '@firebase/firestore/lite'
 import { MAX_DESIGN_NAME_LENGTH, MAX_SNAPSHOT_LENGTH, type Accounts, type DesignPage, type SavedDesign } from './accounts'
+import { workspaceForSnapshot } from './navigation'
 
 const PAGE_SIZE = 20
 const DESIGN_ID = /^[a-zA-Z0-9]{20}$/
@@ -12,7 +13,7 @@ const DESIGN_ID = /^[a-zA-Z0-9]{20}$/
 function readDesign(id: string, data: Record<string, unknown>): SavedDesign | null {
   const { name, snapshot, createdAt } = data
   if (typeof name !== 'string' || typeof snapshot !== 'string' || !(createdAt instanceof Timestamp)) return null
-  return { id, name, snapshot, createdAt: createdAt.toDate() }
+  return { id, name, snapshot, createdAt: createdAt.toDate(), workspace: workspaceForSnapshot(snapshot) }
 }
 
 export function connectAccounts(config: FirebaseOptions): Accounts {
@@ -29,7 +30,7 @@ export function connectAccounts(config: FirebaseOptions): Accounts {
     const results = await getDocs(cursor ? query(sorted, startAfter(cursor), limit(PAGE_SIZE)) : query(sorted, limit(PAGE_SIZE)))
     const designs = results.docs.flatMap((saved) => {
       const design = readDesign(saved.id, saved.data())
-      return design ? [{ id: design.id, name: design.name, createdAt: design.createdAt }] : []
+      return design ? [{ id: design.id, name: design.name, createdAt: design.createdAt, workspace: design.workspace }] : []
     })
     const last = results.docs.at(-1)
     return { designs, next: results.size === PAGE_SIZE && last ? () => listDesigns(uid, last) : undefined }

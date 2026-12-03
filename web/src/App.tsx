@@ -15,14 +15,19 @@ import '@xyflow/react/dist/base.css'
 import { accountError, accountsUnconfigured, useAccountSession } from './accounts'
 import { AiPanel } from './AiPanel'
 import { DesignLibrary } from './DesignLibrary'
-import { applyChanges, bypass, edge, pack, reaches, toGraph, toNode, unpack, updateRoutes, type Design, type SysNode as SysNodeT } from './design'
-import { LoadTestPanel } from './LoadTestPanel'
+import { applyChanges, bypass, edge, exportJSON, importJSON, pack, reaches, toGraph, toNode, unpack, updateRoutes, type Design, type SysNode as SysNodeT } from './design'
+import { monthlyCost } from './cost'
+import { useSnapshotHistory } from './history'
+import { challenges, isChallengeRun, markPassed, passedChallenges, type Challenge } from './challenges'
+import { LoadTestPanel, type Baseline } from './LoadTestPanel'
+import { checkSlo, hasSlo, type Slo } from './slo'
 import { Inspector } from './Inspector'
 import { Readouts, type Sample } from './Readouts'
 import { RequestMixPanel } from './RequestMixPanel'
 import { Palette, paletteItems, type Item } from './Palette'
 import { scenarios, type Scenario } from './scenarios'
-import { api, load, loadEngine, setRPS, step, type Catalog, type Change, type NodeParams, type Profile, type Report, type RequestType, type SimState } from './sim'
+import { api, load, loadEngine, setDegraded, setRPS, step, type Catalog, type Change, type NodeParams, type Profile, type Report, type RequestType, type SimState } from './sim'
+import { APPLICATION_DESIGN_PATH } from './navigation'
 import { FlowEdge, GroupBox, LiveContext, SysNode } from './SysNode'
 
 const nodeTypes = { sys: SysNode, grp: GroupBox }
@@ -40,6 +45,8 @@ const pageParams = new URLSearchParams(location.search)
 const shareFragment = new URLSearchParams(location.hash.slice(1)).get('d')
 const savedDesignID = shareFragment ? null : pageParams.get('design')
 const linkedExample = shareFragment || savedDesignID ? undefined : scenarios.find((scenario) => scenario.id === pageParams.get('example'))
+const linkedChallenge = shareFragment || savedDesignID || linkedExample ? undefined : challenges.find((c) => c.id === pageParams.get('challenge'))
+const CHAOS_DOWN_S = 8
 
 // Read once per page load. Direct example links open a fresh, unsaved canvas.
 function initialDesign(cat: Catalog, example: Scenario | undefined): Design {
@@ -65,6 +72,17 @@ function initialDesign(cat: Catalog, example: Scenario | undefined): Design {
 
 type ThemeProps = { theme: 'light' | 'dark'; onToggleTheme: () => void }
 
+// insideBox: a component belongs to a group box if its center is in the box; a nested box only if it fits entirely.
+function insideBox(g: SysNodeT, n: SysNodeT) {
+  const w = g.width ?? g.measured?.width ?? 0
+  const h = g.height ?? g.measured?.height ?? 0
+  const { x, y } = n.position
+  const nw = n.measured?.width ?? n.width ?? 0
+  const nh = n.measured?.height ?? n.height ?? 0
+  const within = (px: number, py: number) => px >= g.position.x && px <= g.position.x + w && py >= g.position.y && py <= g.position.y + h
+  return n.type === 'grp' ? within(x, y) && within(x + nw, y + nh) : within(x + nw / 2, y + nh / 2)
+}
+
 export default function App(themeProps: ThemeProps) {
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
@@ -76,7 +94,8 @@ export default function App(themeProps: ThemeProps) {
   return (
     <ReactFlowProvider>
       {savedDesignID ? <CloudDesign catalog={catalog} id={savedDesignID} {...themeProps} /> :
-        <Editor catalog={catalog} initial={initialDesign(catalog, linkedExample)} example={linkedExample} {...themeProps} />}
+        <Editor catalog={catalog} initial={initialDesign(catalog, linkedExample ?? linkedChallenge)} example={linkedExample ?? linkedChallenge}
+          initialChallenge={linkedChallenge} {...themeProps} />}
     </ReactFlowProvider>
   )
 }
@@ -127,16 +146,22 @@ function CloudDesign({ catalog, id, ...themeProps }: { catalog: Catalog; id: str
   )
 }
 
-function Editor({ catalog, initial, example, savedName, theme, onToggleTheme }: {
+function Editor({ catalog, initial, example, savedName, initialChallenge, theme, onToggleTheme }: {
   catalog: Catalog
   initial: Design
   example?: Scenario
   savedName?: string
+  initialChallenge?: Challenge
 } & ThemeProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<SysNodeT>(initial.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges)
   const [rps, setRps] = useState(initial.rps)
   const [requestTypes, setRequestTypes] = useState<RequestType[]>(initial.requestTypes ?? [])
+  const [slo, setSlo] = useState<Slo>(initial.slo ?? {})
+  const [challenge, setChallenge] = useState<Challenge | undefined>(initialChallenge)
+  const [passed, setPassed] = useState(passedChallenges)
+  const [baseline, setBaseline] = useState<Baseline | null>(null)
+  const [chaos, setChaos] = useState(0) // seconds between chaos outages; 0 is off
   const [running, setRunning] = useState(true)
   const [spikeLeft, setSpikeLeft] = useState(0)
   const [preview, setPreview] = useState<{ key: string; state: SimState; history: Sample[] } | null>(null)
@@ -189,24 +214,37 @@ function Editor({ catalog, initial, example, savedName, theme, onToggleTheme }: 
       setPreview((p) => ({
         key: graphKey,
         state: s,
-        history: [...(p?.key === graphKey ? p.history.slice(-59) : []), { latencyMs: s.latencyMs, errorRate: s.errorRate, throughput: s.throughput }],
+        history: [...(p?.key === graphKey ? p.history.slice(-59) : []), { latencyMs: s.latencyMs, p99Ms: s.p99Ms, errorRate: s.errorRate, throughput: s.throughput }],
       }))
       setSpikeLeft((n) => n > TICK + 1e-9 ? n - TICK : 0)
     }, TICK * 1000)
     return () => clearInterval(id)
   }, [hasComponents, running, effectiveRps, simError, graphKey])
 
+  const design: Design = useMemo(() => ({ nodes, edges, rps, requestTypes, ...(hasSlo(slo) ? { slo } : {}) }), [nodes, edges, rps, requestTypes, slo])
+  const snapshot = useMemo(() => pack(design), [design])
+  const { canUndo, canRedo, undo, redo } = useSnapshotHistory(snapshot, nodes.some((n) => n.dragging), (target) => {
+    const d = unpack(target, catalog)
+    if (!d) return false
+    setNodes(d.nodes)
+    setEdges(d.edges)
+    setRps(d.rps)
+    setRequestTypes(d.requestTypes ?? [])
+    setSlo(d.slo ?? {})
+    return true
+  })
+
   // Autosave so a refresh never loses work.
   useEffect(() => {
     if (isolated) return
-    const save = () => localStorage.setItem(STORE, pack({ nodes, edges, rps, requestTypes }))
+    const save = () => localStorage.setItem(STORE, snapshot)
     const t = setTimeout(save, 400)
     window.addEventListener('pagehide', save)
     return () => {
       clearTimeout(t)
       window.removeEventListener('pagehide', save)
     }
-  }, [nodes, edges, rps, requestTypes, isolated])
+  }, [snapshot, isolated])
 
   const flash = (msg: string) => {
     setToast(msg)
@@ -267,17 +305,7 @@ function Editor({ catalog, initial, example, savedName, theme, onToggleTheme }: 
   const onNodeDragStart = (_e: unknown, g: SysNodeT) => {
     carried.current = null
     if (g.type !== 'grp') return
-    const w = g.width ?? g.measured?.width ?? 0
-    const h = g.height ?? g.measured?.height ?? 0
-    // A component comes along if its center is in the box; a nested box only if it fits entirely.
-    const inside = (n: SysNodeT) => {
-      const { x, y } = n.position
-      const nw = n.measured?.width ?? n.width ?? 0
-      const nh = n.measured?.height ?? n.height ?? 0
-      const within = (px: number, py: number) => px >= g.position.x && px <= g.position.x + w && py >= g.position.y && py <= g.position.y + h
-      return n.type === 'grp' ? within(x, y) && within(x + nw, y + nh) : within(x + nw / 2, y + nh / 2)
-    }
-    const members = nodes.filter((n) => n.id !== g.id && !n.selected && inside(n)) // selected ones already move with the drag
+    const members = nodes.filter((n) => n.id !== g.id && !n.selected && insideBox(g, n)) // selected ones already move with the drag
     carried.current = { start: g.position, members: new Map(members.map((n) => [n.id, n.position])) }
   }
   const onNodeDrag = (_e: unknown, g: SysNodeT) => {
@@ -296,6 +324,8 @@ function Editor({ catalog, initial, example, savedName, theme, onToggleTheme }: 
     setEdges(d.edges)
     setRps(d.rps)
     setRequestTypes(d.requestTypes ?? [])
+    setSlo(d.slo ?? {})
+    setChallenge(undefined)
     setPreview(null)
     setSpikeLeft(0)
     setHighlight(null)
@@ -308,14 +338,35 @@ function Editor({ catalog, initial, example, savedName, theme, onToggleTheme }: 
 
   const clearCanvas = () => {
     if (!window.confirm('Remove all components and connections from the canvas?')) return
-    const cleared = { nodes: [], edges: [], rps, requestTypes: updateRoutes(requestTypes, []) }
+    const cleared = { nodes: [], edges: [], rps, requestTypes: updateRoutes(requestTypes, []), ...(hasSlo(slo) ? { slo } : {}) }
     loadDesign(cleared)
     setTab('Component')
     if (!isolated) localStorage.setItem(STORE, pack(cleared))
-    flash('Canvas cleared')
+    flash('Canvas cleared. Press Undo to bring it back.')
   }
 
-  const shareLink = () => `${location.origin}${location.pathname}#d=${encodeURIComponent(pack({ nodes, edges, rps, requestTypes }))}`
+  const exportFile = () => {
+    const url = URL.createObjectURL(new Blob([exportJSON(design)], { type: 'application/json' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'headroom-design.json'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const importFile = async (file: File | undefined) => {
+    if (!file) return
+    const d = file.size < 2e6 ? importJSON(await file.text(), catalog) : null
+    if (!d) {
+      flash("That file isn't a Headroom design.")
+      return
+    }
+    loadDesign(d)
+    setTab('Component')
+    flash(`Imported ${file.name}`)
+  }
+
+  const shareLink = () => `${location.origin}${location.pathname}#d=${encodeURIComponent(snapshot)}`
 
   const share = async () => {
     try {
@@ -325,6 +376,43 @@ function Editor({ catalog, initial, example, savedName, theme, onToggleTheme }: 
       window.prompt('Copy this share link', shareLink())
     }
   }
+
+  const reportCost = report ? monthlyCost(nodes, (id) => report.r.peakReplicas?.[id]) : 0
+  const checks = report && hasSlo(slo) ? checkSlo(report.r, slo, reportCost) : null
+
+  // A challenge passes once its own load test meets its targets on the current design.
+  useEffect(() => {
+    if (!challenge || report?.key !== graphKey || !isChallengeRun(challenge, report.r.profile)) return
+    if (checkSlo(report.r, challenge.slo, reportCost).every((c) => c.pass) && !passedChallenges().has(challenge.id)) {
+      markPassed(challenge.id)
+      setPassed(passedChallenges())
+      flash(`Challenge passed: ${challenge.name}`)
+    }
+  }, [report]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Chaos takes a random component down in the live preview only, never in the design, so it adds no undo steps.
+  useEffect(() => {
+    if (!chaos || !running || simError) return
+    const targets = graph.nodes.filter((n) => n.kind !== 'client')
+    if (!targets.length) return
+    const down = new Map<string, ReturnType<typeof setTimeout>>()
+    const restore = (id: string) => {
+      setDegraded(id, targets.find((n) => n.id === id)?.degraded ?? 0)
+      clearTimeout(down.get(id))
+      down.delete(id)
+    }
+    const timer = setInterval(() => {
+      const n = targets[Math.floor(Math.random() * targets.length)]
+      if (down.has(n.id)) return
+      setDegraded(n.id, 1)
+      flash(`Chaos: ${n.label ?? n.id} is down for ${CHAOS_DOWN_S} s`)
+      down.set(n.id, setTimeout(() => restore(n.id), CHAOS_DOWN_S * 1000))
+    }, chaos * 1000)
+    return () => {
+      clearInterval(timer)
+      for (const id of [...down.keys()]) restore(id)
+    }
+  }, [chaos, running, simError, graphKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const labelOf = (id: string) => nodes.find((n) => n.id === id)?.data.label ?? id
 
@@ -358,6 +446,42 @@ function Editor({ catalog, initial, example, savedName, theme, onToggleTheme }: 
     setEdges(next.edges)
     setRequestTypes(next.requestTypes)
   }
+  const duplicateSelected = () => {
+    if (!selected) return
+    const base = selected.id.replace(/-\d+$/, '')
+    let id = base
+    while (nodes.some((n) => n.id === id)) id = `${base}-${++counter.current}`
+    const copy = toNode(id, { ...selected.data }, selected.position.x + 40, selected.position.y + 40)
+    setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), { ...copy, selected: true }])
+  }
+
+  // Shortcuts. Fields keep their own undo.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || (e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable]')) return
+      const key = e.key.toLowerCase()
+      if (key === 'z') (e.shiftKey ? redo : undo)()
+      else if (key === 'y') redo()
+      else if (key === 'd') duplicateSelected()
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  const selectedEdge = selected ? undefined : edges.find((e) => e.selected)
+  const setEdgeLatency = (ms: number) =>
+    setEdges((es) => es.map((e) => e.id === selectedEdge?.id ? { ...e, data: { ...e.data, latencyMs: ms || undefined } } : e))
+  // setGroupLatency writes latency onto every connection with exactly one end inside the selected group box.
+  const setGroupLatency = (ms: number) => {
+    if (selected?.type !== 'grp') return 0
+    const inGroup = new Set(nodes.filter((n) => n.type === 'sys' && insideBox(selected, n)).map((n) => n.id))
+    const crossing = new Set(edges.filter((e) => inGroup.has(e.source) !== inGroup.has(e.target)).map((e) => e.id))
+    setEdges((es) => es.map((e) => crossing.has(e.id) ? { ...e, data: { ...e.data, latencyMs: ms || undefined } } : e))
+    return crossing.size
+  }
+
   const deleteSelected = () => {
     if (!selected) return
     setNodes((ns) => ns.filter((n) => n.id !== selected.id))
@@ -372,32 +496,53 @@ function Editor({ catalog, initial, example, savedName, theme, onToggleTheme }: 
       <header className="topbar">
         <h1 className="wordmark"><a className="wordmark__home" href="/" aria-label="Headroom home">Headroom</a></h1>
         <p className="tagline">{savedName ? `${savedName} · Save a copy to keep edits.` :
-          example ? 'Save a copy or share a link to keep changes to this example.' : 'Draw a system, turn up the traffic, see where it gives.'}</p>
+          example ? 'Save a copy or share a link to keep changes to this example.' : 'System Design'}</p>
         <div className="topbar__actions">
           <button className="btn" aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`} onClick={onToggleTheme}>
             {theme === 'light' ? 'Dark' : 'Light'}
           </button>
+          <a className="btn" href={APPLICATION_DESIGN_PATH}>Application Design</a>
           <label className="scenario">
             <span className="visually-hidden">Start from an example</span>
             <select
               value=""
               onChange={(e) => {
-                const s = scenarios.find((scenario) => scenario.id === e.target.value)
-                if (s) {
-                  loadDesign(s.build(catalog))
-                  flash(s.blurb)
-                }
+                const c = challenges.find((x) => `challenge:${x.id}` === e.target.value)
+                const s = c ?? scenarios.find((scenario) => scenario.id === e.target.value)
+                if (!s) return
+                loadDesign(s.build(catalog))
+                if (c) {
+                  setChallenge(c)
+                  setTab('Load test')
+                } else flash(s.blurb)
               }}
             >
               <option value="" disabled>Start from an example…</option>
-              {scenarios.map((s) => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
+              <optgroup label="Examples">
+                {scenarios.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </optgroup>
+              <optgroup label="Challenges">
+                {challenges.map((c) => (
+                  <option key={c.id} value={`challenge:${c.id}`}>{passed.has(c.id) ? '✓ ' : ''}{c.name}</option>
+                ))}
+              </optgroup>
             </select>
           </label>
+          <button type="button" className="btn" title="Undo (Ctrl+Z)" onClick={undo} disabled={!canUndo}>Undo</button>
+          <button type="button" className="btn" title="Redo (Ctrl+Shift+Z)" onClick={redo} disabled={!canRedo}>Redo</button>
           <button type="button" className="btn" onClick={clearCanvas} disabled={nodes.length === 0}>Clear all</button>
+          <button type="button" className="btn" onClick={exportFile} disabled={nodes.length === 0}>Export</button>
+          <label className="btn">
+            Import
+            <input type="file" accept=".json,application/json" className="visually-hidden" onChange={(e) => {
+              void importFile(e.target.files?.[0])
+              e.target.value = ''
+            }} />
+          </label>
           <button className="btn" onClick={share}>Copy share link</button>
-          <DesignLibrary suggestedName={savedName ?? example?.name} getSnapshot={() => pack({ nodes, edges, rps, requestTypes })} />
+          <DesignLibrary suggestedName={savedName ?? example?.name} getSnapshot={() => snapshot} />
         </div>
       </header>
 
@@ -413,17 +558,20 @@ function Editor({ catalog, initial, example, savedName, theme, onToggleTheme }: 
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onNodeClick={() => setTab('Component')}
+            onEdgeClick={() => setTab('Component')}
             onNodeDragStart={onNodeDragStart}
             onNodeDrag={onNodeDrag}
             onNodeDragStop={() => (carried.current = null)}
             elevateNodesOnSelect={false}
             onDelete={({ nodes, edges }) => cleanupTopology(nodes, edges)}
-            onConnect={(c) => setEdges((es) => [...es, edge(c.source, c.target)])}
+            onConnect={(c) => setEdges((es) => [...es, edge(c.source, c.target, c.sourceHandle, c.targetHandle)])}
             onReconnectStart={(_event, old) => { reconnecting.current = old.id }}
             onReconnect={(old, c) => {
+              const replacement = edge(c.source, c.target, c.sourceHandle, c.targetHandle)
+              if (old.id === replacement.id && old.sourceHandle === replacement.sourceHandle && old.targetHandle === replacement.targetHandle) return
+              const next = edges.map((e) => e.id === old.id ? { ...e, ...replacement } : e)
+              setEdges(next)
               if (old.source !== c.source || old.target !== c.target) {
-                const next = edges.map((e) => e.id === old.id ? edge(c.source, c.target) : e)
-                setEdges(next)
                 setRequestTypes(updateRoutes(requestTypes, next, (route) =>
                   [old.source === c.source && route.from === old.source && route.to === old.target ? { from: c.source, to: c.target } : route]))
               }
@@ -441,6 +589,15 @@ function Editor({ catalog, initial, example, savedName, theme, onToggleTheme }: 
             <Controls showInteractive={false} />
           </ReactFlow>
         </LiveContext.Provider>
+        {challenge && (
+          <div className="challenge" role="note">
+            <div>
+              <strong>{passed.has(challenge.id) ? '✓ ' : ''}Challenge: {challenge.name}</strong>
+              <p>{challenge.blurb} Change the design, then run the load test in the Load test tab.</p>
+            </div>
+            <button className="btn btn--quiet" onClick={() => setChallenge(undefined)} aria-label="Dismiss challenge">×</button>
+          </div>
+        )}
         {nodes.length === 0 && <p className="canvas__empty">Add a component from the palette to start.</p>}
         {simError && <div className="canvas__error" role="alert">{simError}</div>}
         {toast && <div className="toast" role="status">{toast}</div>}
@@ -455,7 +612,8 @@ function Editor({ catalog, initial, example, savedName, theme, onToggleTheme }: 
           ))}
         </div>
         <div role="tabpanel" id="pane-component" aria-labelledby="tab-component" hidden={tab !== 'Component'}>
-          <Inspector node={selected} live={selected ? live?.nodes[selected.id] : undefined} catalog={catalog} onChange={patchSelected} onDelete={deleteSelected} />
+          <Inspector node={selected} edge={selectedEdge} live={selected ? live?.nodes[selected.id] : undefined} catalog={catalog}
+            onChange={patchSelected} onDelete={deleteSelected} onEdgeLatency={setEdgeLatency} onGroupLatency={setGroupLatency} />
         </div>
         <section role="tabpanel" id="pane-traffic" aria-labelledby="tab-traffic" hidden={tab !== 'Traffic'}>
           <RequestMixPanel types={requestTypes} edges={edges} rps={effectiveRps} live={live?.requests} labelOf={labelOf} onChange={setRequestTypes} />
@@ -465,6 +623,15 @@ function Editor({ catalog, initial, example, savedName, theme, onToggleTheme }: 
             <p className="stale">You've changed the design since this test. Run it again to see the effect.</p>
           )}
           <LoadTestPanel
+            key={challenge?.id ?? 'free'}
+            initialProfile={challenge?.profile}
+            slo={slo}
+            onSlo={setSlo}
+            checks={checks}
+            cost={reportCost}
+            baseline={baseline}
+            onPin={() => report && setBaseline({ report: report.r, cost: reportCost })}
+            onUnpin={() => setBaseline(null)}
             rps={rps}
             canRun={hasComponents}
             report={report?.r ?? null}
@@ -473,6 +640,7 @@ function Editor({ catalog, initial, example, savedName, theme, onToggleTheme }: 
             onRun={(p) => void runLoadTest(p)}
             labelOf={labelOf}
             onHighlight={setHighlight}
+            components={graph.nodes.filter((n) => n.kind !== 'client').map((n) => n.id)}
           />
         </div>
         <div role="tabpanel" id="pane-ask-ai" aria-labelledby="tab-ask-ai" hidden={tab !== 'Ask AI'}>
@@ -491,6 +659,10 @@ function Editor({ catalog, initial, example, savedName, theme, onToggleTheme }: 
         onReset={resetPreview}
         spiking={spikeLeft > 0}
         spike={() => setSpikeLeft(SPIKE_SECONDS)}
+        cost={monthlyCost(nodes, (id) => live?.nodes[id]?.replicas)}
+        slo={slo}
+        chaos={chaos}
+        setChaos={setChaos}
       />
     </div>
   )

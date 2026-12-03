@@ -15,24 +15,37 @@ export type NodeParams = {
   latencyMs?: number
   hitRate?: number
   maxBacklog?: number
+  degraded?: number // share of capacity lost; 1 = down
+  timeoutMs?: number
+  retries?: number
+  maxReplicas?: number
+  targetUtil?: number
+  scaleDelayS?: number
+  breakerThreshold?: number
+  breakerCooldownS?: number
+  warmupS?: number
+  readReplicas?: number
   service?: string // cloud service this stands for, e.g. "aws.sqs"
   width?: number // group boxes only
   height?: number
 }
 export type GraphNode = NodeParams & { id: string }
 export type Route = { from: string; to: string }
+export type GraphEdge = Route & { latencyMs?: number }
 export type RequestType = {
   id: string
   label: string
   weight: number
+  writes?: boolean
   routes?: Route[]
   queueableShare?: number
   queueRoutes?: Route[]
 }
-export type Graph = { nodes: GraphNode[]; edges: Route[]; requestTypes?: RequestType[] }
+export type Graph = { nodes: GraphNode[]; edges: GraphEdge[]; requestTypes?: RequestType[] }
 
-export type NodeState = { in: number; out: number; util: number; backlog: number; dropped: number; latencyMs: number }
-export type RequestMetrics = { rps: number; throughput: number; errorRate: number; latencyMs: number }
+export type NodeState = { in: number; out: number; util: number; backlog: number; dropped: number; latencyMs: number; replicas: number; retried?: number
+  breakerOpen?: boolean; hitRate?: number; degraded?: number }
+export type RequestMetrics = { rps: number; throughput: number; errorRate: number; latencyMs: number; p95Ms: number; p99Ms: number }
 export type RequestStats = RequestMetrics & { synchronous?: RequestMetrics; queueable?: RequestMetrics }
 export type SimState = {
   t: number
@@ -40,6 +53,8 @@ export type SimState = {
   throughput: number
   errorRate: number
   latencyMs: number
+  p95Ms: number
+  p99Ms: number
   nodes: Record<string, NodeState>
   edgeFlow: number[]
   requests?: Record<string, RequestStats>
@@ -51,6 +66,7 @@ declare global {
     simCatalog(): string
     simLoad(graph: string): string | { error: string }
     simSetRPS(rps: number): void
+    simSetDegraded(id: string, share: number): void
     simStep(dt: number): string
   }
 }
@@ -80,17 +96,20 @@ export function load(g: Graph): string | null {
 }
 
 export const setRPS = (rps: number) => window.simSetRPS(rps)
+export const setDegraded = (id: string, share: number) => window.simSetDegraded(id, share)
 
 export function step(dt: number): SimState | null {
   const s = window.simStep(dt)
   return s ? JSON.parse(s) : null
 }
 
-export type Profile = { type: 'ramp' | 'spike' | 'soak'; startRps: number; peakRps: number; durationS: number }
+export type Outage = { node: string; atS: number; forS: number }
+export type Profile = { type: 'ramp' | 'spike' | 'soak'; startRps: number; peakRps: number; durationS: number; outage?: Outage }
 export type RequestSummary = {
   peakRps: number
   maxErrorRate: number
   peakLatencyMs: number
+  peakP99Ms: number
   finalThroughput: number
 }
 export type RequestReport = RequestSummary & {
@@ -103,7 +122,7 @@ export type RequestReport = RequestSummary & {
 }
 export type Report = {
   profile: Profile
-  series: { t: number; rps: number; throughput: number; errorRate: number; latencyMs: number }[]
+  series: { t: number; rps: number; throughput: number; errorRate: number; latencyMs: number; p99Ms: number }[]
   peakUtil: Record<string, number>
   firstSaturated?: string
   saturatedAtRps?: number
@@ -111,6 +130,8 @@ export type Report = {
   breakingAtS?: number
   maxErrorRate: number
   peakLatencyMs: number
+  peakP99Ms: number
+  peakReplicas?: Record<string, number>
   finalLatencyMs: number
   finalThroughput: number
   requestTypes?: RequestReport[]

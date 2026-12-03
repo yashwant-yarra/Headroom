@@ -1,4 +1,4 @@
-import { createContext, memo, useContext } from 'react'
+import { createContext, memo, useContext, type CSSProperties } from 'react'
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, Handle, useViewportStore, NodeResizer, Position, useReactFlow, type EdgeProps, type NodeProps } from '@xyflow/react'
 import type { SysNode as SysNodeT } from './design'
 import { providerOf } from './services'
@@ -46,7 +46,7 @@ const glyph: Record<Kind, string> = {
 
 export function Glyph({ kind, size = 18 }: { kind: Kind; size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <svg width={size} height={size} viewBox="0 0 24 24" style={{ color: `var(--k-${kind})` }} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <path d={glyph[kind]} />
     </svg>
   )
@@ -74,18 +74,23 @@ export const SysNode = memo(function SysNode({ id, data, selected }: NodeProps<S
   const isClient = data.kind === 'client'
   const util = s?.util ?? 0
   const h = nodeHeat(data.kind, s)
-  const cap = (data.capacity ?? 0) * Math.max(data.replicas ?? 1, 1)
+  const replicas = s?.replicas ?? Math.max(data.replicas ?? 1, 1)
+  const down = !isClient && Math.max(data.degraded ?? 0, s?.degraded ?? 0) >= 1
+  const cap = (data.capacity ?? 0) * replicas * (1 - (data.degraded ?? 0))
   const prov = providerOf(data.service)
 
   return (
-    <div className={`sys sys--${h}${selected ? ' sys--selected' : ''}${highlight === id ? ' sys--flagged' : ''}`}>
-      {!isClient && <Handle type="target" position={Position.Left} />}
+    <div className={`sys sys--${h}${down ? ' sys--down' : ''}${selected ? ' sys--selected' : ''}${highlight === id ? ' sys--flagged' : ''}`} style={{ '--accent': `var(--k-${data.kind})` } as CSSProperties}>
+      {!isClient && <Handle id="left" type="target" position={Position.Left} aria-label="Left input" />}
+      {!isClient && <Handle id="top" type="target" position={Position.Top} aria-label="Top input" />}
       {!isClient && <div className="sys__fill" style={{ height: `${Math.min(util, 1) * 100}%` }} />}
       <div className="sys__head">
         <Glyph kind={data.kind} />
         <span className="sys__label">{data.label}</span>
         {prov && <span className="sys__tag">{prov.short}</span>}
-        {(data.replicas ?? 1) > 1 && <span className="sys__replicas">×{data.replicas}</span>}
+        {down ? <span className="sys__replicas sys__replicas--down">Down</span> :
+          replicas > 1 && <span className={`sys__replicas${replicas > Math.max(data.replicas ?? 1, 1) ? ' sys__replicas--scaled' : ''}`}
+            title={replicas > Math.max(data.replicas ?? 1, 1) ? 'Autoscaled' : undefined}>×{replicas}</span>}
       </div>
       {isClient ? (
         <div className="sys__stat">
@@ -99,7 +104,12 @@ export const SysNode = memo(function SysNode({ id, data, selected }: NodeProps<S
       )}
       {s && s.dropped > 0.5 && <div className="sys__drop">{data.kind === 'ratelimiter' ? 'rejecting' : 'dropping'} {fmt(s.dropped)} req/s</div>}
       {s && buffers(data.kind) && s.backlog > 1 && <div className="sys__backlog">{fmt(s.backlog)} waiting</div>}
-      <Handle type="source" position={Position.Right} />
+      {s?.breakerOpen && <div className="sys__drop">breaker open</div>}
+      {s?.hitRate !== undefined && (data.hitRate ?? 0) > 0 && s.hitRate < (data.hitRate ?? 0) - 0.005 && (
+        <div className="sys__backlog">warming {Math.round((s.hitRate / (data.hitRate ?? 1)) * 100)}%</div>
+      )}
+      <Handle id="right" type="source" position={Position.Right} aria-label="Right output" />
+      <Handle id="bottom" type="source" position={Position.Bottom} aria-label="Bottom output" />
     </div>
   )
 })
@@ -114,6 +124,7 @@ export const FlowEdge = memo(function FlowEdge(p: EdgeProps) {
   const hot = nodeHeat(getNode(p.target)?.data.kind as Kind | undefined, state?.nodes[p.target])
   const dots = flow > 0.5 ? Math.min(6, Math.max(1, Math.ceil(Math.log10(flow + 1) * 2))) : 0
   const width = 1.25 + Math.min(3, Math.log10(flow + 1))
+  const latency = (p.data?.latencyMs as number | undefined) ?? 0
 
   return (
     <>
@@ -123,6 +134,13 @@ export const FlowEdge = memo(function FlowEdge(p: EdgeProps) {
           <animateMotion dur="1.6s" repeatCount="indefinite" begin={`-${(k * 1.6) / dots}s`} /* negative: start mid-path, never parked at 0,0 */ path={path} />
         </circle>
       ))}
+      {latency > 0 && (
+        <EdgeLabelRenderer>
+          <span className="edge-lat nodrag nopan" style={{ transform: `translate(-50%, ${p.selected ? '60%' : '-50%'}) translate(${lx}px, ${ly}px) scale(${1 / zoom})` }}>
+            {ms(latency)}
+          </span>
+        </EdgeLabelRenderer>
+      )}
       {p.selected && (
         <EdgeLabelRenderer>
           <button

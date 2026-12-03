@@ -1,0 +1,42 @@
+// Run: node --test web/scripts/design.test.ts
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { edge, exportJSON, importJSON, pack, toGraph, toNode, unpack } from '../src/design.ts'
+
+const catalog = { client: { kind: 'client' }, server: { kind: 'server' } } as any
+const design = {
+  nodes: [toNode('u', { kind: 'client', label: 'Users' }, 0, 0), toNode('app', { kind: 'server', capacity: 300, retries: 2, degraded: 1 }, 200, 0)],
+  edges: [edge('u', 'app', 'bottom')],
+  rps: 150,
+}
+
+test('a JSON export imports back to the same design as its share link', () => {
+  const imported = importJSON(exportJSON(design), catalog)
+  assert.ok(imported)
+  assert.equal(pack(imported), pack(design))
+  assert.deepEqual(unpack(pack(design), catalog), imported)
+})
+
+test('import rejects files that are not Headroom designs', () => {
+  assert.equal(importJSON('not json', catalog), null)
+  assert.equal(importJSON('{"n":[],"e":[],"r":1}', catalog), null) // no marker
+  const bad = JSON.parse(exportJSON(design))
+  bad.e.push(['u', 'ghost'])
+  assert.equal(importJSON(JSON.stringify(bad), catalog), null)
+})
+
+test('edge latency and load-test targets survive a share link', () => {
+  const withExtras = { ...design, edges: [{ ...edge('u', 'app'), data: { latencyMs: 80 } }], slo: { p99Ms: 300, errorRate: 0.01 } }
+  const back = unpack(pack(withExtras), catalog)
+  assert.ok(back)
+  assert.deepEqual(back.slo, { p99Ms: 300, errorRate: 0.01 })
+  assert.equal(back.edges[0].data?.latencyMs, 80)
+  assert.deepEqual(toGraph(back.nodes, back.edges).edges, [{ from: 'u', to: 'app', latencyMs: 80 }])
+})
+
+test('links with bad targets or latency are rejected', () => {
+  const p = JSON.parse(exportJSON(design))
+  assert.equal(importJSON(JSON.stringify({ ...p, o: { p99Ms: -1 } }), catalog), null)
+  assert.equal(importJSON(JSON.stringify({ ...p, o: { surprise: 1 } }), catalog), null)
+  assert.equal(importJSON(JSON.stringify({ ...p, l: [{ from: 'u', to: 'app', ms: 1e9 }] }), catalog), null)
+})

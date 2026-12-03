@@ -1,0 +1,109 @@
+/* Application Design reuses System Design's layout, buttons, palette, panel and node styles (index.css).
+   This file only covers what flows add: step shapes, the canvas toolbar, edge labels and flow checks. */
+
+/* Canvas toolbar: floats over the drawing like System Design's toasts. */
+.flow-toolbar {
+  position: absolute;
+  z-index: 5;
+  inset: 0.75rem 0.75rem auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+.flow-toolbar > * { pointer-events: auto; }
+.flow-toolbar__count { margin: 0; padding: 0.4rem 0.6rem; border: 1px solid var(--grid-major); border-radius: 3px; background: var(--ink); color: var(--line-dim); font-size: 0.85rem; }
+.flow-toolbar__issues { color: var(--strain); font-weight: 600; }
+.flow-toolbar__actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.flow-toolbar .btn:not(.btn--primary) { background: var(--ink); }
+
+.app--flow .react-flow__edge-path { stroke: var(--line-dim); stroke-width: 1.5; }
+.app--flow .react-flow__edge.selected .react-flow__edge-path { stroke: var(--line); stroke-dasharray: 5 4; }
+.app--flow .react-flow__edge-text { fill: var(--line); font-size: 11px; }
+.app--flow .react-flow__edge-textbg { fill: var(--blueprint); }
+.app--flow .palette__item:disabled { opacity: 0.5; cursor: default; }
+
+/* Steps: System Design's .sys node, plus a kind line and a route. */
+.application-node { display: grid; gap: 0.2rem; }
+.application-node__kind { position: relative; margin: 0; color: var(--line-dim); font-size: 0.75rem; }
+.application-node__route { position: relative; overflow: hidden; color: var(--line-dim); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
+.application-node[data-group='States and outcomes'] { background: var(--ink-raised); }
+.application-node[data-selected='true'] { outline: 1px dashed var(--line); outline-offset: 4px; }
+.application-step--active .application-node { outline: 2px solid var(--strain); outline-offset: 4px; }
+.application-step--issue .application-node:not([data-selected='true']) { outline: 1px dashed var(--strain); outline-offset: 4px; }
+/* Starting step: a tag like System Design's provider tag; the node's aria-label already says "(starting step)". */
+.application-step--entry .sys__head::after {
+  content: 'Start';
+  margin-left: auto;
+  flex: none;
+  padding: 0 0.25rem;
+  border: 1px solid var(--strain);
+  border-radius: 2px;
+  color: var(--strain);
+  font-size: 0.62rem;
+  font-weight: 650;
+}
+.application-node[data-kind='Decision'] .sys__head::after { margin-left: 0; }
+
+/* Flowchart shapes: decisions are diamonds, endings are pills. */
+.application-node[data-kind='Decision'] {
+  isolation: isolate;
+  width: 152px;
+  height: 152px;
+  align-content: center;
+  justify-items: center;
+  padding: 0 30px;
+  border: 0;
+  background: none;
+  overflow: visible;
+  text-align: center;
+}
+.application-node[data-kind='Decision']::before {
+  content: '';
+  position: absolute;
+  inset: 14.65%; /* a square rotated 45° whose corners touch the box edges, where the handles sit */
+  z-index: -1;
+  transform: rotate(45deg);
+  border: 1.5px solid var(--line);
+  border-top: 3px solid var(--accent);
+  background: var(--node);
+}
+.application-node[data-kind='Decision'] .sys__head { flex-direction: column; gap: 0.15rem; }
+.application-node[data-kind='Decision'] .sys__label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+.application-node[data-kind='Decision'][data-selected='true'],
+.application-step--active .application-node[data-kind='Decision'],
+.application-step--issue .application-node[data-kind='Decision'] { outline: none; }
+.application-node[data-kind='Decision'][data-selected='true']::before { outline: 1px dashed var(--line); outline-offset: 4px; }
+.application-step--active .application-node[data-kind='Decision']::before { outline: 2px solid var(--strain); outline-offset: 4px; }
+.application-step--issue .application-node[data-kind='Decision']:not([data-selected='true'])::before { outline: 1px dashed var(--strain); outline-offset: 4px; }
+
+.application-node:is([data-kind='Outcome'], [data-kind='Success state'], [data-kind='Error state'], [data-kind='Confirmation']) {
+  padding-inline: 1.1rem;
+  border: 1.5px solid var(--accent);
+  border-radius: 999px;
+}
+
+/* Panel extras */
+.flow-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.flow-form { padding-top: 0.9rem; border-top: 1px solid var(--grid); }
+.flow-link { white-space: normal; text-align: left; }
+.flow-walk p { margin: 0 0 0.4rem; }
+.flow-walk__title { margin: 0 0 0.4rem; font-size: 1.05rem; font-stretch: 112%; }
+.flow-issue {
+  display: block;
+  width: 100%;
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--grid-major);
+  border-radius: 3px;
+  background: none;
+  color: var(--line);
+  font-size: 0.88rem;
+  text-align: left;
+}
+button.flow-issue { cursor: pointer; }
+button.flow-issue:hover { border-color: var(--strain); background: var(--ink-raised); }
+.flow-boot { display: grid; justify-items: center; gap: 1rem; }
+.flow-boot p { margin: 0; }

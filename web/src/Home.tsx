@@ -1,5 +1,4 @@
 import { Button } from '@astryxdesign/core/Button'
-import { Card } from '@astryxdesign/core/Card'
 import { ClickableCard } from '@astryxdesign/core/ClickableCard'
 import { Grid } from '@astryxdesign/core/Grid'
 import { Layout, LayoutContent } from '@astryxdesign/core/Layout'
@@ -7,7 +6,7 @@ import { HStack, VStack } from '@astryxdesign/core/Stack'
 import { Heading, Text } from '@astryxdesign/core/Text'
 import { useMediaQuery } from '@astryxdesign/core/hooks'
 import { DesignLibrary } from './DesignLibrary'
-import { exampleURL, SYSTEM_DESIGN_PATH } from './navigation'
+import { APPLICATION_DESIGN_PATH, exampleURL, SYSTEM_DESIGN_PATH } from './navigation'
 import { scenarios } from './scenarios'
 
 const features = [
@@ -119,12 +118,15 @@ export default function Home({ theme, onToggleTheme }: {
                       <Text as="p" color="secondary">Compare request routes, queue behavior, and capacity under load.</Text>
                     </VStack>
                   </ClickableCard>
-                  <Card variant="muted" padding={5}>
+                  <ClickableCard href={APPLICATION_DESIGN_PATH} label="Open Application Design" padding={5}>
                     <VStack gap={2}>
-                      <Heading level={3}>Application Design</Heading>
-                      <Text as="p" color="secondary">Coming soon</Text>
+                      <HStack hAlign="between" vAlign="center" gap={2}>
+                        <Heading level={3}>Application Design</Heading>
+                        <b className="home__workspace-arrow" aria-hidden="true">↗</b>
+                      </HStack>
+                      <Text as="p" color="secondary">Map screens, decisions, and outcomes, then walk through each user journey.</Text>
                     </VStack>
-                  </Card>
+                  </ClickableCard>
                 </Grid>
               </section>
 

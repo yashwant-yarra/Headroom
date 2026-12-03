@@ -94,14 +94,14 @@ func TestAnalyzeNeedsVisitorKey(t *testing.T) {
 	}
 }
 
-func TestServesHomeAndSystemDesign(t *testing.T) {
+func TestServesHomeAndWorkspaces(t *testing.T) {
 	dir := t.TempDir()
 	const index = "<!doctype html><title>Headroom</title>"
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte(index), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	handler := (&server{}).routes(dir)
-	for _, path := range []string{"/", "/system-design"} {
+	for _, path := range []string{"/", "/system-design", "/application-design", "/application-design?design=example"} {
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
 		if res.Code != http.StatusOK || res.Body.String() != index {
@@ -146,5 +146,17 @@ func TestServesMCP(t *testing.T) {
 	b, _ := json.Marshal(out)
 	if !strings.Contains(string(b), "run_load_test") || !strings.Contains(string(b), "apply_fixes") {
 		t.Fatalf("tools: %s", b)
+	}
+}
+
+func TestLoadTestOutage(t *testing.T) {
+	ts := testServer(new(string))
+	body := `{"graph":` + graph + `,"profile":{"type":"soak","peakRps":100,"durationS":20,"outage":{"node":"app","atS":5,"forS":5}}}`
+	if code, out := post(t, ts, "/api/loadtest", body, nil); code != 200 || out["maxErrorRate"].(float64) < 0.99 {
+		t.Fatalf("outage should fail every request while the app is down, got %d %v", code, out)
+	}
+	bad := `{"graph":` + graph + `,"profile":{"type":"soak","peakRps":100,"durationS":20,"outage":{"node":"nope","atS":5,"forS":5}}}`
+	if code, _ := post(t, ts, "/api/loadtest", bad, nil); code != 400 {
+		t.Fatalf("unknown outage node should be rejected, got %d", code)
 	}
 }

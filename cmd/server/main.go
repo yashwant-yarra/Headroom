@@ -73,9 +73,11 @@ func (s *server) routes(staticDir string) *http.ServeMux {
 	for _, m := range []string{"POST", "GET", "DELETE"} { // stateless: GET and DELETE answer 405
 		mux.Handle(m+" /mcp", limited)
 	}
-	mux.HandleFunc("GET /system-design", func(w http.ResponseWriter, r *http.Request) {
+	serveWorkspace := func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, filepath.Join(staticDir, "index.html"))
-	})
+	}
+	mux.HandleFunc("GET /system-design", serveWorkspace)
+	mux.HandleFunc("GET /application-design", serveWorkspace)
 	mux.Handle("GET /", gzipWasm(staticDir, http.FileServer(http.Dir(staticDir))))
 	return mux
 }

@@ -43,6 +43,13 @@ func main() {
 		}
 		return nil
 	}))
+	// simSetDegraded(id, share) takes a component down in the live preview only (chaos mode).
+	js.Global().Set("simSetDegraded", js.FuncOf(func(this js.Value, args []js.Value) any {
+		if sim != nil {
+			sim.SetDegraded(args[0].String(), args[1].Float())
+		}
+		return nil
+	}))
 	js.Global().Set("simStep", js.FuncOf(func(this js.Value, args []js.Value) any {
 		if sim == nil {
 			return ""

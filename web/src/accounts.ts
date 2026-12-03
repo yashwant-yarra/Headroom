@@ -2,7 +2,7 @@ import type { FirebaseOptions } from '@firebase/app'
 import { useEffect, useState } from 'react'
 
 export type CloudAccount = { uid: string; email: string | null; displayName: string | null }
-export type SavedDesign = { id: string; name: string; snapshot: string; createdAt: Date }
+export type SavedDesign = { id: string; name: string; snapshot: string; createdAt: Date; workspace: 'system' | 'application' }
 export type DesignPage = {
   designs: Omit<SavedDesign, 'snapshot'>[]
   next?: () => Promise<DesignPage>

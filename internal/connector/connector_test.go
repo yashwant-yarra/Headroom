@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,12 +51,15 @@ func TestApplyMirrorsWebRules(t *testing.T) {
 		{Op: "insert_between", Kind: "cache", From: "users", To: "db"},   // no such edge
 		{Op: "set_param", NodeID: "app", Field: "capacity", Value: 0},    // invalid capacity
 		{Op: "set_param", NodeID: "app", Field: "replicas", Value: 1001},
+		{Op: "set_param", NodeID: "app", Field: "retries", Value: 2.6},
+		{Op: "set_param", NodeID: "app", Field: "maxReplicas", Value: 8},
+		{Op: "set_param", NodeID: "app", Field: "retries", Value: 12}, // over 10
 	})
-	if skipped != 5 {
-		t.Fatalf("skipped %d, want 5", skipped)
+	if skipped != 6 {
+		t.Fatalf("skipped %d, want 6", skipped)
 	}
-	if fixed.Nodes[1].Params.Replicas != 3 {
-		t.Fatalf("replicas %d", fixed.Nodes[1].Params.Replicas)
+	if p := fixed.Nodes[1].Params; p.Replicas != 3 || p.Retries != 3 || p.MaxReplicas != 8 {
+		t.Fatalf("params %+v", p)
 	}
 	c := fixed.Nodes[3]
 	if c.ID != "cache" || c.Params.Label != "Redis" || c.X != 360 || c.Y != 190 {
@@ -66,6 +70,30 @@ func TestApplyMirrorsWebRules(t *testing.T) {
 	}
 	if len(d.Edges) != 2 || d.Nodes[1].Params.Replicas != 0 {
 		t.Fatal("Apply changed the original design")
+	}
+}
+
+func TestVerticalPortsSurviveConnectorEdits(t *testing.T) {
+	d, err := Decode(monolith)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.placements = []edgePlacement{{From: "app", To: "db", Bottom: true, Top: true}}
+	fixed, skipped := d.Apply([]ai.Change{{Op: "insert_between", Kind: "cache", From: "app", To: "db"}})
+	if skipped != 0 {
+		t.Fatal("cache insertion was skipped")
+	}
+	link, err := fixed.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Decode(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []edgePlacement{{From: "app", To: "cache", Bottom: true}, {From: "cache", To: "db", Top: true}}
+	if !slices.Equal(reopened.placements, want) {
+		t.Fatalf("placements = %v, want %v", reopened.placements, want)
 	}
 }
 
@@ -175,5 +203,43 @@ func TestRequestMixSurvivesSharedLinkAndInsertedComponent(t *testing.T) {
 	if len(decoded.RequestTypes) != 2 || decoded.RequestTypes[0].Routes[0].To != "cache" || decoded.RequestTypes[1].Weight != 20 ||
 		decoded.RequestTypes[1].QueueableShare != 0.75 || decoded.RequestTypes[1].QueueRoutes[0].To != "cache" {
 		t.Fatalf("request mix lost during link round trip: %+v", decoded.RequestTypes)
+	}
+}
+
+func TestEdgeLatencyAndTargetsSurviveConnectorEdits(t *testing.T) {
+	d, err := Decode(monolith)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.latencies = []edgeLatency{{From: "app", To: "db", Ms: 80}}
+	d.slo = json.RawMessage(`{"p99Ms":300}`)
+	if g := d.Graph(); g.Edges[1].LatencyMs != 80 {
+		t.Fatalf("graph edges %+v", g.Edges)
+	}
+	fixed, skipped := d.Apply([]ai.Change{
+		{Op: "insert_between", Kind: "cache", From: "app", To: "db"},
+		{Op: "set_param", NodeID: "db", Field: "readReplicas", Value: 2},
+		{Op: "set_param", NodeID: "db", Field: "breakerThreshold", Value: 0.3},
+	})
+	if skipped != 0 {
+		t.Fatalf("skipped %d", skipped)
+	}
+	link, err := fixed.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Decode(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []edgeLatency{{From: "app", To: "cache", Ms: 80}}
+	if !slices.Equal(reopened.latencies, want) || string(reopened.slo) != `{"p99Ms":300}` {
+		t.Fatalf("latencies %v, slo %s", reopened.latencies, reopened.slo)
+	}
+	if p := reopened.Nodes[2].Params; p.ReadReplicas != 2 || p.BreakerThreshold != 0.3 {
+		t.Fatalf("db params %+v", p)
+	}
+	if _, err := Decode(link); err != nil {
+		t.Fatal(err)
 	}
 }

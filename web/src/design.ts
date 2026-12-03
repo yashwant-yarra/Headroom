@@ -1,37 +1,87 @@
 import type { Edge, Node } from '@xyflow/react'
-import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from 'lz-string'
+import LZString from 'lz-string' // default import so plain Node (tests) can load this CommonJS module too
 import type { Catalog, Change, EngineKind, Graph, NodeParams, RequestType, Route } from './sim'
 
+const { compressToEncodedURIComponent, decompressFromEncodedURIComponent } = LZString
+
 export type SysNode = Node<NodeParams, 'sys' | 'grp'>
-export type Design = { nodes: SysNode[]; edges: Edge[]; rps: number; requestTypes?: RequestType[] }
+export type Design = { nodes: SysNode[]; edges: Edge[]; rps: number; requestTypes?: RequestType[]; slo?: Slo }
 export const MAX_REQUEST_TYPES = 8
+
+// Targets a design should meet under load. Unset fields aren't checked.
+export type Slo = { p99Ms?: number; errorRate?: number; costPerMonth?: number }
+
+// validSlo is the trust boundary for targets read from links and files.
+export function validSlo(o: unknown): o is Slo {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return false
+  const limits: Record<string, number> = { p99Ms: 1e6, errorRate: 1, costPerMonth: 1e9 }
+  return Object.entries(o).every(([k, v]) => Object.hasOwn(limits, k) && typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= limits[k])
+}
 
 // toGraph drops layout. Clients get equal weight; the traffic control sets the total.
 export function toGraph(nodes: SysNode[], edges: Edge[], requestTypes?: RequestType[]): Graph {
   return {
     nodes: nodes.filter((n) => n.data.kind !== 'group').map((n) => ({ ...n.data, id: n.id, ...(n.data.kind === 'client' ? { rps: 1 } : {}) })),
-    edges: edges.map((e) => ({ from: e.source, to: e.target })),
+    edges: edges.map((e) => ({ from: e.source, to: e.target, ...(latencyOf(e) ? { latencyMs: latencyOf(e) } : {}) })),
     ...(requestTypes?.length ? { requestTypes } : {}),
   }
 }
 
-// Compact form for share links and autosave: [id, params, x, y] and [from, to].
-type Packed = { n: [string, NodeParams, number, number][]; e: [string, string][]; r: number; q?: RequestType[] }
+type EdgePlacement = Route & { bottom?: boolean; top?: boolean }
+type EdgeLatency = Route & { ms: number }
 
-export function pack(d: Design): string {
-  const p: Packed = {
+export const latencyOf = (e: Edge) => (e.data?.latencyMs as number | undefined) ?? 0
+
+// Keep topology separate from optional port placement for older links and the connector.
+type Packed = { n: [string, NodeParams, number, number][]; e: [string, string][]; r: number; q?: RequestType[]; h?: EdgePlacement[]; l?: EdgeLatency[]; o?: Slo }
+
+export const pack = (d: Design) => compressToEncodedURIComponent(JSON.stringify(toPacked(d)))
+
+function toPacked(d: Design): Packed {
+  const placements = d.edges.flatMap(({ source, target, sourceHandle, targetHandle }) => {
+    const bottom = sourceHandle === 'bottom'
+    const top = targetHandle === 'top'
+    return bottom || top ? [{ from: source, to: target, ...(bottom && { bottom }), ...(top && { top }) }] : []
+  })
+  const latencies = d.edges.flatMap((e) => latencyOf(e) ? [{ from: e.source, to: e.target, ms: latencyOf(e) }] : [])
+  return {
     n: d.nodes.map((n) => [n.id, n.data.kind === 'group' ? { ...n.data, ...groupSize(n) } : n.data, Math.round(n.position.x), Math.round(n.position.y)]),
     e: d.edges.map((e) => [e.source, e.target]),
     r: d.rps,
     ...(d.requestTypes?.length ? { q: d.requestTypes } : {}),
+    ...(placements.length ? { h: placements } : {}),
+    ...(latencies.length ? { l: latencies } : {}),
+    ...(d.slo ? { o: d.slo } : {}),
   }
-  return compressToEncodedURIComponent(JSON.stringify(p))
 }
 
 export function unpack(s: string, catalog: Catalog): Design | null {
   if (!s) return null
   try {
-    const p: Packed = JSON.parse(decompressFromEncodedURIComponent(s) ?? '')
+    return fromPacked(JSON.parse(decompressFromEncodedURIComponent(s) ?? ''), catalog)
+  } catch {
+    return null
+  }
+}
+
+// exportJSON is the readable file form of a share link.
+export function exportJSON(d: Design): string {
+  return JSON.stringify({ headroom: 1, ...toPacked(d) }, null, 2)
+}
+
+// importJSON validates a file exactly like a share link.
+export function importJSON(text: string, catalog: Catalog): Design | null {
+  try {
+    const p = JSON.parse(text)
+    return p?.headroom === 1 ? fromPacked(p, catalog) : null
+  } catch {
+    return null
+  }
+}
+
+function fromPacked(p: Packed, catalog: Catalog): Design | null {
+  if (!p || typeof p !== 'object') return null
+  try {
     if (!Array.isArray(p.n) || !Array.isArray(p.e) || !Number.isFinite(p.r) || p.r < 0 || p.r > 1e6) return null
     const kinds = new Map<string, NodeParams['kind']>()
     for (const [id, data, x, y] of p.n) {
@@ -44,11 +94,21 @@ export function unpack(s: string, catalog: Catalog): Design | null {
       if (!kinds.has(source) || !kinds.has(target) || kinds.get(source) === 'group' || kinds.get(target) === 'group') return null
     }
     if (p.q !== undefined && !validRequestTypes(p.q, p.e)) return null
+    if (p.o !== undefined && !validSlo(p.o)) return null
+    if (p.l !== undefined && (!Array.isArray(p.l) || p.l.some((l) => !l || !Number.isFinite(l.ms) || l.ms < 0 || l.ms > 1e4))) return null
+    const placements = new Map(p.h?.map((placement) => [edgeKey(placement), placement]))
+    const latencies = new Map(p.l?.map((l) => [edgeKey(l), l.ms]))
     return {
       nodes: p.n.map(([id, data, x, y]) => toNode(id, data, x, y)),
-      edges: p.e.map(([source, target]) => edge(source, target)),
+      edges: p.e.map(([source, target]) => {
+        const placement = placements.get(edgeKey({ from: source, to: target }))
+        const e = edge(source, target, placement?.bottom === true ? 'bottom' : undefined, placement?.top === true ? 'top' : undefined)
+        const ms = latencies.get(edgeKey({ from: source, to: target }))
+        return ms ? { ...e, data: { latencyMs: ms } } : e
+      }),
       rps: p.r,
       ...(p.q?.length ? { requestTypes: p.q } : {}),
+      ...(p.o ? { slo: p.o } : {}),
     }
   } catch {
     return null
@@ -63,7 +123,7 @@ function validRequestTypes(types: RequestType[], edges: [string, string][]): boo
   for (const req of types) {
     if (!req || typeof req.id !== 'string' || !req.id || new TextEncoder().encode(req.id).length > 64 || ids.has(req.id) ||
         typeof req.label !== 'string' || Array.from(req.label).length > 64 ||
-        !Number.isFinite(req.weight) || req.weight < 0 || req.weight > 1000 ||
+        !Number.isFinite(req.weight) || req.weight < 0 || req.weight > 1000 || (req.writes !== undefined && typeof req.writes !== 'boolean') ||
         (req.queueableShare !== undefined && (!Number.isFinite(req.queueableShare) || req.queueableShare < 0 || req.queueableShare > 1))) return false
     ids.add(req.id)
     for (const routes of [req.routes, req.queueRoutes]) {
@@ -92,7 +152,11 @@ const groupSize = (n: SysNode) => ({
   height: Math.round(n.height ?? n.measured?.height ?? n.data.height ?? 260),
 })
 
-export const edge = (source: string, target: string): Edge => ({ id: `${source}->${target}`, source, target, type: 'flow' })
+export const edge = (source: string, target: string, sourceHandle?: string | null, targetHandle?: string | null): Edge => ({
+  id: `${source}->${target}`, source, target, type: 'flow',
+  sourceHandle: sourceHandle === 'bottom' ? 'bottom' : 'right',
+  targetHandle: targetHandle === 'top' ? 'top' : 'left',
+})
 const edgeKey = ({ from, to }: Route) => JSON.stringify([from, to])
 
 // Rewrite route overrides alongside topology edits. A removed route falls back
@@ -130,7 +194,7 @@ export function reaches(edges: Edge[], from: string, to: string): boolean {
   return false
 }
 
-const limits: Record<string, number> = { capacity: 1e7, replicas: 1000, latencyMs: 1e4, hitRate: 1, maxBacklog: 1e7 }
+const limits: Record<string, number> = { capacity: 1e7, replicas: 1000, latencyMs: 1e4, hitRate: 1, maxBacklog: 1e7, maxReplicas: 1000, retries: 10, timeoutMs: 1e5, breakerThreshold: 1, readReplicas: 100 }
 
 // applyChanges applies AI-proposed changes, skipping any that don't fit the current graph.
 export function applyChanges(
@@ -148,7 +212,7 @@ export function applyChanges(
         skipped++
         continue
       }
-      const value = c.field === 'replicas' ? Math.max(1, Math.round(c.value)) : c.field === 'hitRate' ? Math.min(1, c.value) : c.value
+      const value = c.field === 'replicas' ? Math.max(1, Math.round(c.value)) : c.field === 'maxReplicas' || c.field === 'retries' || c.field === 'readReplicas' ? Math.round(c.value) : c.field === 'hitRate' ? Math.min(1, c.value) : c.value
       if (value > limits[c.field] || (c.field === 'capacity' && value < 1e-6)) {
         skipped++
         continue
@@ -157,10 +221,11 @@ export function applyChanges(
     } else if (c.op === 'insert_between') {
       const from = nodes.find((x) => x.id === c.from)
       const to = nodes.find((x) => x.id === c.to)
+      const original = edges.find((e) => e.source === c.from && e.target === c.to)
       const kind = c.kind as EngineKind
       if (!from || !to || from.data.kind === 'group' || to.data.kind === 'group' || !Object.hasOwn(catalog, kind) || kind === 'client' ||
           nodes.filter((n) => n.data.kind !== 'group').length >= 100 || edges.length >= 300 ||
-          !edges.some((e) => e.source === c.from && e.target === c.to)) {
+          !original) {
         skipped++
         continue
       }
@@ -168,7 +233,9 @@ export function applyChanges(
       for (let i = 2; nodes.some((x) => x.id === id); i++) id = `${kind}-${i}`
       const at = { x: (from.position.x + to.position.x) / 2, y: (from.position.y + to.position.y) / 2 + 110 }
       nodes = [...nodes, { id, type: 'sys', position: at, data: { ...catalog[kind], ...(c.label ? { label: Array.from(c.label).slice(0, 64).join('') } : {}) } }]
-      edges = [...edges.filter((e) => !(e.source === c.from && e.target === c.to)), edge(c.from, id), edge(id, c.to)]
+      // The network hop stays on the caller's side, as in the connector.
+      const first = edge(c.from, id, original.sourceHandle)
+      edges = [...edges.filter((e) => e !== original), original.data ? { ...first, data: original.data } : first, edge(id, c.to, undefined, original.targetHandle)]
       requestTypes = updateRoutes(requestTypes, edges, (route) =>
         [route.from === c.from && route.to === c.to ? { from: c.from, to: id } : route])
     } else {
@@ -181,17 +248,20 @@ export function applyChanges(
 // bypass removes a node's edges and reconnects its upstream to its downstream,
 // so deleting a cache leaves servers talking to the database directly.
 export function bypass(edges: Edge[], id: string, requestTypes: RequestType[]) {
-  const ins = edges.filter((e) => e.target === id).map((e) => e.source)
-  const outs = edges.filter((e) => e.source === id).map((e) => e.target)
+  const ins = edges.filter((e) => e.target === id)
+  const outs = edges.filter((e) => e.source === id)
   const kept = edges.filter((e) => e.source !== id && e.target !== id)
-  for (const s of ins) for (const t of outs) if (!kept.some((e) => e.source === s && e.target === t)) kept.push(edge(s, t))
+  for (const incoming of ins) for (const outgoing of outs) {
+    if (!kept.some((e) => e.source === incoming.source && e.target === outgoing.target))
+      kept.push(edge(incoming.source, outgoing.target, incoming.sourceHandle, outgoing.targetHandle))
+  }
   return {
     edges: kept,
     requestTypes: updateRoutes(requestTypes, kept, (route, req, field) => {
       if (route.to !== id) return [route]
       const override = req[field]?.filter((r) => r.from === id)
       const selected = override?.length ? override : req.routes?.filter((r) => r.from === id) ?? []
-      const targets = selected.length ? selected.map((r) => r.to) : outs
+      const targets = selected.length ? selected.map((r) => r.to) : outs.map((e) => e.target)
       return targets.map((to) => ({ from: route.from, to }))
     }),
   }
