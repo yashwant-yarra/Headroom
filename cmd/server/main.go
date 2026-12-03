@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +32,7 @@ func main() {
 		loadtests: newLimiter(rate.Every(2*time.Second), 10), // ~30/min per visitor
 		mcpCalls:  newLimiter(rate.Every(time.Second), 30),   // tool calls from Claude or ChatGPT
 		analyze:   ai.Analyze,
+		accounts:  readAccountConfig(),
 	}
 	mux := srv.routes(envOr("STATIC_DIR", "web/dist"))
 	log.Printf("listening on :%s", port)
@@ -47,12 +50,14 @@ type server struct {
 	loadtests *limiter
 	mcpCalls  *limiter
 	analyze   func(context.Context, string, ai.Input) (ai.Advice, error)
+	accounts  *accountConfig
 }
 
 func (s *server) routes(staticDir string) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/loadtest", s.handleLoadTest)
 	mux.HandleFunc("POST /api/analyze", s.handleAnalyze)
+	mux.HandleFunc("GET /api/account-config", s.handleAccountConfig)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
@@ -68,6 +73,9 @@ func (s *server) routes(staticDir string) *http.ServeMux {
 	for _, m := range []string{"POST", "GET", "DELETE"} { // stateless: GET and DELETE answer 405
 		mux.Handle(m+" /mcp", limited)
 	}
+	mux.HandleFunc("GET /system-design", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, filepath.Join(staticDir, "index.html"))
+	})
 	mux.Handle("GET /", gzipWasm(staticDir, http.FileServer(http.Dir(staticDir))))
 	return mux
 }
@@ -112,7 +120,7 @@ func (s *server) handleAnalyze(w http.ResponseWriter, r *http.Request) {
 	advice, err := s.analyze(ctx, key, in)
 	if err != nil {
 		status, msg := aiError(err)
-		log.Printf("analyze: %d: %v", status, err) // errors never contain the key
+		log.Printf("analyze failed: status=%d error_type=%T", status, err)
 		writeErr(w, status, msg)
 		return
 	}
@@ -139,18 +147,36 @@ func aiError(err error) (int, string) {
 // the engine is ~3 MB raw and ~1 MB gzipped, and Cloud Run doesn't compress responses.
 func gzipWasm(dir string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, ".wasm") && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		if strings.HasSuffix(r.URL.Path, ".wasm") {
+			w.Header().Add("Vary", "Accept-Encoding")
 			gz := filepath.Join(dir, filepath.Clean("/"+r.URL.Path)+".gz")
-			if _, err := os.Stat(gz); err == nil {
-				w.Header().Set("Content-Encoding", "gzip")
-				w.Header().Set("Content-Type", "application/wasm")
-				w.Header().Set("Vary", "Accept-Encoding")
-				http.ServeFile(w, r, gz)
-				return
+			if acceptsGzip(strings.Join(r.Header.Values("Accept-Encoding"), ",")) {
+				if _, err := os.Stat(gz); err == nil {
+					w.Header().Set("Content-Encoding", "gzip")
+					w.Header().Set("Content-Type", "application/wasm")
+					http.ServeFile(w, r, gz)
+					return
+				}
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func acceptsGzip(header string) bool {
+	for token := range strings.SplitSeq(header, ",") {
+		encoding, params, _ := strings.Cut(token, ";")
+		if !strings.EqualFold(strings.TrimSpace(encoding), "gzip") {
+			continue
+		}
+		if params == "" {
+			return true
+		}
+		name, value, _ := strings.Cut(strings.TrimSpace(params), "=")
+		q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		return strings.EqualFold(strings.TrimSpace(name), "q") && err == nil && q > 0 && q <= 1
+	}
+	return false
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -158,6 +184,10 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		writeErr(w, http.StatusBadRequest, "Couldn't read the request: "+err.Error())
+		return false
+	}
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		writeErr(w, http.StatusBadRequest, "The request must contain one JSON value.")
 		return false
 	}
 	return true

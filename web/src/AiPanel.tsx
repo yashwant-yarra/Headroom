@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, ApiError, type Advice, type Change, type Graph, type Report, type SimState } from './sim'
 
 const KEY_STORE = 'headroom:anthropic-key'
@@ -11,14 +11,15 @@ const assistants = [
 const prompt = (link: string) =>
   `Use the Headroom connector to load test this design. Tell me what breaks first and why, then try the best fix with apply_fixes and give me the link to the fixed design: ${link}`
 
-export function AiPanel({ graph, rps, live, report, labelOf, onHighlight, onApply, shareLink }: {
+export function AiPanel({ graph, graphKey, rps, live, report, labelOf, onHighlight, onApply, shareLink }: {
   graph: Graph
+  graphKey: string
   rps: number
   live: SimState | null
   report: Report | null
   labelOf: (id: string) => string
   onHighlight: (id: string | null) => void
-  onApply: (changes: Change[]) => void
+  onApply: (changes: Change[]) => boolean
   shareLink: () => string
 }) {
   const connector = `${location.origin}/mcp`
@@ -32,7 +33,11 @@ export function AiPanel({ graph, rps, live, report, labelOf, onHighlight, onAppl
     }
   }
 
-  const [advice, setAdvice] = useState<Advice | null>(null)
+  const [answer, setAnswer] = useState<{ graphKey: string; rps: number; report: Report | null; advice: Advice } | null>(null)
+  const advice = answer?.graphKey === graphKey && answer.rps === rps && answer.report === report ? answer.advice : null
+  useEffect(() => {
+    if (advice) onHighlight(advice.bottleneckNodeId || null)
+  }, [advice, onHighlight])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [key, setKey] = useState(() => sessionStorage.getItem(KEY_STORE) ?? '')
@@ -44,8 +49,7 @@ export function AiPanel({ graph, rps, live, report, labelOf, onHighlight, onAppl
     setApplied(null)
     try {
       const a = await api<Advice>('/api/analyze', { graph, rps, live: report ? undefined : live ?? undefined, report: report ?? undefined }, { 'X-Anthropic-Key': key })
-      setAdvice(a)
-      onHighlight(a.bottleneckNodeId || null)
+      setAnswer({ graphKey, rps, report, advice: a })
     } catch (e) {
       setError((e as ApiError).message)
     } finally {
@@ -135,8 +139,7 @@ export function AiPanel({ graph, rps, live, report, labelOf, onHighlight, onAppl
                 className="btn"
                 disabled={applied === i}
                 onClick={() => {
-                  onApply(f.changes)
-                  setApplied(i)
+                  if (onApply(f.changes)) setApplied(i)
                 }}
               >
                 {applied === i ? 'Applied' : 'Apply this fix'}

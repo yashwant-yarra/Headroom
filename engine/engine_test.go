@@ -160,16 +160,200 @@ func TestRateLimiterRejectsExcessAndProtectsDownstream(t *testing.T) {
 		},
 		Edges: []Edge{{"u", "rl"}, {"rl", "gw"}, {"gw", "a"}, {"gw", "b"}},
 	}
-	st := settle(t, g, 5)
+	st := settle(t, g, tick)
 	if d := st.Nodes["rl"].Dropped; math.Abs(d-500) > 5 {
 		t.Fatalf("limiter should reject 500 rps right away, got %.1f", d)
 	}
-	if st.Nodes["rl"].Backlog > 1 {
+	if st.Nodes["rl"].Backlog != 0 {
 		t.Fatalf("limiter should not queue, backlog %.1f", st.Nodes["rl"].Backlog)
 	}
 	for _, id := range []string{"a", "b"} {
 		if n := st.Nodes[id]; math.Abs(n.In-500) > 5 || n.Dropped > 0 {
 			t.Fatalf("gateway should split the 1000 allowed rps evenly: %s %+v", id, n)
+		}
+	}
+}
+
+func TestBufferedRequestsAreNotCountedAsServed(t *testing.T) {
+	st := settle(t, monolith(450, 1), tick)
+	if st.Throughput != 300 || st.ErrorRate != 0 || st.Nodes["app"].Backlog == 0 {
+		t.Fatalf("expected 300 served, 150 waiting per second and no failures, got %+v", st)
+	}
+}
+
+func TestFanOutCountsRequestOutcome(t *testing.T) {
+	limiter := func(n *Node) { n.Capacity = 100 }
+	g := Graph{
+		Nodes: []Node{node("u", Client, nil), node("app", Server, nil), node("a", RateLimiter, limiter), node("b", RateLimiter, limiter)},
+		Edges: []Edge{{"u", "app"}, {"app", "a"}, {"app", "b"}},
+	}
+	st := settle(t, g, tick)
+	if st.Throughput != 50 || st.ErrorRate != 0.75 {
+		t.Fatalf("expected a 25%% completion rate across two independent 50%% dependencies, got %+v", st)
+	}
+}
+
+func TestFractionalTestRecordsExactEnd(t *testing.T) {
+	r, err := Run(monolith(100, 1), Profile{Type: "ramp", PeakRPS: 200, DurationS: 1.25})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := r.Series[len(r.Series)-1]
+	if last.T != 1.25 || last.RPS != 200 || r.FinalThroughput != 200 {
+		t.Fatalf("expected the ramp to finish at 200 rps after 1.25 seconds, got %+v", last)
+	}
+}
+
+func TestShortSpikeIsVisibleInSamples(t *testing.T) {
+	r, err := Run(monolith(100, 1), Profile{Type: "spike", StartRPS: 100, PeakRPS: 10_000, DurationS: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Series) != 4 || r.Series[1].RPS != 10_000 || r.Series[2].RPS != 100 || r.BreakingAtS != r.Series[1].T {
+		t.Fatalf("expected the start and end of the spike and its breaking time, got %+v", r)
+	}
+}
+
+func TestRequestMixRoutesTrafficThroughSharedCapacity(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{
+			node("u", Client, func(n *Node) { n.RPS = 1000 }),
+			node("api", Gateway, nil),
+			node("reads", RateLimiter, func(n *Node) { n.Capacity = 400 }),
+			node("db", Database, nil),
+		},
+		Edges: []Edge{{"u", "api"}, {"api", "reads"}, {"api", "db"}, {"reads", "db"}},
+		RequestTypes: []RequestType{
+			{ID: "read", Label: "Reads", Weight: 80, Routes: []Edge{{"api", "reads"}}},
+			{ID: "write", Label: "Writes", Weight: 20, Routes: []Edge{{"api", "db"}}},
+		},
+	}
+	st := settle(t, g, tick)
+	if math.Abs(st.Nodes["db"].In-600) > 1e-6 || math.Abs(st.Throughput-500) > 1e-6 {
+		t.Fatalf("both streams should share the database's 500 rps capacity, got %+v", st)
+	}
+	read, write := st.Requests["read"], st.Requests["write"]
+	if read.RPS != 800 || write.RPS != 200 || read.ErrorRate != 0.5 || write.ErrorRate != 0 {
+		t.Fatalf("only reads should see rate limiter drops, got reads=%+v writes=%+v", read, write)
+	}
+	r, err := Run(g, Profile{Type: "soak", PeakRPS: 1000, DurationS: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.RequestTypes[0].PeakRPS != 800 || r.RequestTypes[0].MaxErrorRate != 0.5 || r.RequestTypes[1].Share != 0.2 ||
+		math.Abs(r.RequestTypes[0].FinalThroughput+r.RequestTypes[1].FinalThroughput-r.FinalThroughput) > 1e-6 {
+		t.Fatalf("unexpected request type report: %+v", r.RequestTypes)
+	}
+}
+
+func TestQueuedRequestsKeepTheirRoutesWhileDraining(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{
+			node("u", Client, func(n *Node) { n.RPS = 1000 }),
+			node("q", Queue, func(n *Node) { n.Capacity = 100 }),
+			node("a", Server, nil), node("b", Server, nil),
+		},
+		Edges: []Edge{{"u", "q"}, {"q", "a"}, {"q", "b"}},
+		RequestTypes: []RequestType{
+			{ID: "a", Weight: 80, Routes: []Edge{{"q", "a"}}},
+			{ID: "b", Weight: 20, Routes: []Edge{{"q", "b"}}},
+		},
+	}
+	s, err := New(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Step(tick)
+	s.SetTotalRPS(0)
+	st := s.Step(tick)
+	if st.ClientRPS != 0 || math.Abs(st.EdgeFlow[1]-80) > 1e-6 || math.Abs(st.EdgeFlow[2]-20) > 1e-6 {
+		t.Fatalf("queued types should keep their routes after clients stop, got %+v", st)
+	}
+}
+
+func TestRequestMixRejectsInvalidRoutesAndWeights(t *testing.T) {
+	g := monolith(100, 1)
+	g.RequestTypes = []RequestType{{ID: "read", Weight: 1, Routes: []Edge{{"app", "u"}}}}
+	if err := g.Validate(); err == nil {
+		t.Fatal("unknown request route should be rejected")
+	}
+	g.RequestTypes[0].Routes = nil
+	g.RequestTypes[0].Weight = 0
+	if err := g.Validate(); err == nil {
+		t.Fatal("request mix without positive weight should be rejected")
+	}
+}
+
+func TestQueueableShareAcknowledgesBeforeWorkersAndRejectsOverflow(t *testing.T) {
+	for _, kind := range []Kind{Queue, PubSub} {
+		t.Run(string(kind), func(t *testing.T) {
+			g := Graph{
+				Nodes: []Node{
+					node("u", Client, nil),
+					node("api", Gateway, nil),
+					node("q", kind, func(n *Node) { n.Capacity, n.MaxBacklog = 50, 10 }),
+					node("worker", RateLimiter, func(n *Node) { n.Capacity = 60 }),
+				},
+				Edges: []Edge{{"u", "api"}, {"api", "worker"}, {"api", "q"}, {"q", "worker"}},
+				RequestTypes: []RequestType{{
+					ID: "order", Weight: 100, QueueableShare: 0.75,
+					Routes: []Edge{{"api", "worker"}}, QueueRoutes: []Edge{{"api", "q"}},
+				}},
+			}
+			s, err := New(g)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.SetTotalRPS(200)
+			first := s.Step(tick)
+			m := first.Requests["order"]
+			if first.Nodes["q"].In != 150 || first.Nodes["q"].Backlog != 10 || first.Nodes["worker"].Dropped != 40 {
+				t.Fatalf("unexpected queue or worker flow: %+v", first.Nodes)
+			}
+			if m.Queueable.RPS != 150 || m.Queueable.Throughput != 150 || m.Queueable.ErrorRate != 0 ||
+				m.Synchronous.RPS != 50 || math.Abs(m.Synchronous.Throughput-30) > 1e-6 || math.Abs(first.Throughput-180) > 1e-6 {
+				t.Fatalf("expected queue acceptance and separate worker outcomes, got %+v and %+v", m.Queueable, m.Synchronous)
+			}
+			next := s.Step(tick)
+			if next.Nodes["q"].Dropped != 100 || math.Abs(next.Requests["order"].Queueable.Throughput-50) > 1e-6 {
+				t.Fatalf("expected the full queue to accept only 50 req/s, got %+v", next)
+			}
+			report, err := Run(g, Profile{Type: "soak", PeakRPS: 200, DurationS: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := report.RequestTypes[0]
+			if req.QueueableShare != 0.75 || req.Queueable.PeakRPS != 150 || req.Synchronous.PeakRPS != 50 {
+				t.Fatalf("bad request breakdown: %+v", req)
+			}
+		})
+	}
+}
+
+func TestQueueablePathWithoutBrokerUsesRegularCompletion(t *testing.T) {
+	g := monolith(450, 1)
+	g.RequestTypes = []RequestType{{ID: "order", Weight: 1, QueueableShare: 1}}
+	st := settle(t, g, tick)
+	m := st.Requests["order"].Queueable
+	if m.Throughput != 300 || m.ErrorRate != 0 {
+		t.Fatalf("expected the ordinary server's 300 req/s completion rate, got %+v", m)
+	}
+}
+
+func TestPubSubDeliversToEverySubscriber(t *testing.T) {
+	g := Graph{
+		Nodes: []Node{
+			node("u", Client, func(n *Node) { n.RPS = 400 }),
+			node("topic", PubSub, nil),
+			node("a", Server, nil),
+			node("b", Server, func(n *Node) { n.Service = "aws.lambda" }),
+		},
+		Edges: []Edge{{"u", "topic"}, {"topic", "a"}, {"topic", "b"}},
+	}
+	st := settle(t, g, 5)
+	for _, id := range []string{"a", "b"} {
+		if in := st.Nodes[id].In; math.Abs(in-400) > 1 {
+			t.Fatalf("%s should get every message (400 rps), got %.1f", id, in)
 		}
 	}
 }

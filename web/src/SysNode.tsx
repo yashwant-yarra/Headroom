@@ -1,6 +1,7 @@
 import { createContext, memo, useContext } from 'react'
-import { BaseEdge, getBezierPath, Handle, Position, useReactFlow, type EdgeProps, type NodeProps } from '@xyflow/react'
+import { BaseEdge, EdgeLabelRenderer, getBezierPath, Handle, useViewportStore, NodeResizer, Position, useReactFlow, type EdgeProps, type NodeProps } from '@xyflow/react'
 import type { SysNode as SysNodeT } from './design'
+import { providerOf } from './services'
 import type { Kind, NodeState, SimState } from './sim'
 
 export const LiveContext = createContext<{ state: SimState | null; edgeIndex: Map<string, number>; highlight: string | null }>({
@@ -17,10 +18,12 @@ export function heat(util: number): 'calm' | 'strain' | 'over' {
   return util >= 1 ? 'over' : util >= 0.7 ? 'strain' : 'calm'
 }
 
+const buffers = (k: Kind | undefined) => k === 'queue' || k === 'pubsub'
+
 // nodeHeat: a queue above capacity is doing its job (buffering), so it only turns red when it drops.
 export function nodeHeat(kind: Kind | undefined, s: NodeState | undefined) {
   if (!s || kind === 'client') return 'calm'
-  if (kind === 'queue') return s.dropped > 0.5 ? 'over' : heat(Math.min(s.util, 0.99))
+  if (buffers(kind)) return s.dropped > 0.5 ? 'over' : heat(Math.min(s.util, 0.99))
   return heat(s.util)
 }
 
@@ -37,6 +40,8 @@ const glyph: Record<Kind, string> = {
   search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Zm4.6-1.9L20 20',
   storage: 'M4 6h16l-2 14H6L4 6Zm0 0 1.5-2h13L20 6',
   external: 'M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9.5 4.3 4.3 0 0 0 7 18Z',
+  pubsub: 'M10 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0M7.8 7.8a6 6 0 0 0 0 8.4M16.2 16.2a6 6 0 0 0 0-8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 19.1a10 10 0 0 0 0-14.2',
+  group: 'M4 8V4h4M12 4h0M16 4h4v4M20 12v0M20 16v4h-4M12 20h0M8 20H4v-4M4 12v0',
 }
 
 export function Glyph({ kind, size = 18 }: { kind: Kind; size?: number }) {
@@ -47,6 +52,22 @@ export function Glyph({ kind, size = 18 }: { kind: Kind; size?: number }) {
   )
 }
 
+// GroupBox is a labeled outline (VPC, region, resource group): layout only, never simulated.
+export const GroupBox = memo(function GroupBox({ data, selected }: NodeProps<SysNodeT>) {
+  const prov = providerOf(data.service)
+  return (
+    <>
+      <NodeResizer isVisible={selected} minWidth={160} minHeight={100} lineClassName="grp__line" handleClassName="grp__handle" />
+      <div className={`grp${selected ? ' grp--selected' : ''}`}>
+        <span className="grp__label">
+          {prov && <span className="grp__tag">{prov.short}</span>}
+          {data.label}
+        </span>
+      </div>
+    </>
+  )
+})
+
 export const SysNode = memo(function SysNode({ id, data, selected }: NodeProps<SysNodeT>) {
   const { state, highlight } = useContext(LiveContext)
   const s = state?.nodes[id]
@@ -54,6 +75,7 @@ export const SysNode = memo(function SysNode({ id, data, selected }: NodeProps<S
   const util = s?.util ?? 0
   const h = nodeHeat(data.kind, s)
   const cap = (data.capacity ?? 0) * Math.max(data.replicas ?? 1, 1)
+  const prov = providerOf(data.service)
 
   return (
     <div className={`sys sys--${h}${selected ? ' sys--selected' : ''}${highlight === id ? ' sys--flagged' : ''}`}>
@@ -62,6 +84,7 @@ export const SysNode = memo(function SysNode({ id, data, selected }: NodeProps<S
       <div className="sys__head">
         <Glyph kind={data.kind} />
         <span className="sys__label">{data.label}</span>
+        {prov && <span className="sys__tag">{prov.short}</span>}
         {(data.replicas ?? 1) > 1 && <span className="sys__replicas">×{data.replicas}</span>}
       </div>
       {isClient ? (
@@ -75,7 +98,7 @@ export const SysNode = memo(function SysNode({ id, data, selected }: NodeProps<S
         </div>
       )}
       {s && s.dropped > 0.5 && <div className="sys__drop">{data.kind === 'ratelimiter' ? 'rejecting' : 'dropping'} {fmt(s.dropped)} req/s</div>}
-      {s && data.kind === 'queue' && s.backlog > 1 && <div className="sys__backlog">{fmt(s.backlog)} waiting</div>}
+      {s && buffers(data.kind) && s.backlog > 1 && <div className="sys__backlog">{fmt(s.backlog)} waiting</div>}
       <Handle type="source" position={Position.Right} />
     </div>
   )
@@ -83,8 +106,9 @@ export const SysNode = memo(function SysNode({ id, data, selected }: NodeProps<S
 
 export const FlowEdge = memo(function FlowEdge(p: EdgeProps) {
   const { state, edgeIndex } = useContext(LiveContext)
-  const { getNode } = useReactFlow()
-  const [path] = getBezierPath(p)
+  const { getNode, deleteElements } = useReactFlow()
+  const [path, lx, ly] = getBezierPath(p)
+  const zoom = useViewportStore((st) => st.transform[2]) // keeps the remove button the same size at any zoom
   const i = edgeIndex.get(p.id)
   const flow = (i !== undefined && state?.edgeFlow[i]) || 0 // state can lag one tick behind a graph edit
   const hot = nodeHeat(getNode(p.target)?.data.kind as Kind | undefined, state?.nodes[p.target])
@@ -93,12 +117,25 @@ export const FlowEdge = memo(function FlowEdge(p: EdgeProps) {
 
   return (
     <>
-      <BaseEdge id={p.id} path={path} className={`flow flow--${hot}${p.selected ? ' flow--selected' : ''}`} style={{ strokeWidth: width }} />
+      <BaseEdge id={p.id} path={path} interactionWidth={24} className={`flow flow--${hot}${p.selected ? ' flow--selected' : ''}`} style={{ strokeWidth: width }} />
       {Array.from({ length: dots }, (_, k) => (
         <circle key={k} r={2.4} className={`pulse pulse--${hot}`}>
           <animateMotion dur="1.6s" repeatCount="indefinite" begin={`-${(k * 1.6) / dots}s`} /* negative: start mid-path, never parked at 0,0 */ path={path} />
         </circle>
       ))}
+      {p.selected && (
+        <EdgeLabelRenderer>
+          <button
+            className="edge-del nodrag nopan"
+            style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px) scale(${1 / zoom})` }}
+            onClick={() => deleteElements({ edges: [{ id: p.id }] })}
+            aria-label="Remove connection"
+            title="Remove connection (Delete)"
+          >
+            ×
+          </button>
+        </EdgeLabelRenderer>
+      )}
     </>
   )
 })

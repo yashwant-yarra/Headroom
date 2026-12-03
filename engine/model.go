@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"unicode/utf8"
 )
 
 type Kind string
@@ -23,12 +24,14 @@ const (
 	Search       Kind = "search"
 	Storage      Kind = "storage"
 	External     Kind = "external"
+	PubSub       Kind = "pubsub"
 )
 
 type Node struct {
 	ID         string  `json:"id"`
 	Kind       Kind    `json:"kind"`
 	Label      string  `json:"label,omitempty"`
+	Service    string  `json:"service,omitempty"`    // cloud service it stands for, e.g. "aws.sqs"; display only
 	RPS        float64 `json:"rps,omitempty"`        // client: requests per second it sends
 	Capacity   float64 `json:"capacity,omitempty"`   // rps one replica can serve (queue: drain rate)
 	Replicas   int     `json:"replicas,omitempty"`   // 0 means 1
@@ -42,14 +45,25 @@ type Edge struct {
 	To   string `json:"to"`
 }
 
+type RequestType struct {
+	ID             string  `json:"id"`
+	Label          string  `json:"label"`
+	Weight         float64 `json:"weight"`
+	Routes         []Edge  `json:"routes,omitempty"` // outgoing edges to use at sources listed here
+	QueueableShare float64 `json:"queueableShare,omitempty"`
+	QueueRoutes    []Edge  `json:"queueRoutes,omitempty"` // per-component overrides of Routes for queueable requests
+}
+
 type Graph struct {
-	Nodes []Node `json:"nodes"`
-	Edges []Edge `json:"edges"`
+	Nodes        []Node        `json:"nodes"`
+	Edges        []Edge        `json:"edges"`
+	RequestTypes []RequestType `json:"requestTypes,omitempty"`
 }
 
 const (
-	maxNodes = 100
-	maxEdges = 300
+	MaxNodes        = 100
+	MaxEdges        = 300
+	MaxRequestTypes = 8
 )
 
 // Validate is the trust boundary for graphs coming from browsers.
@@ -57,18 +71,18 @@ func (g Graph) Validate() error {
 	if len(g.Nodes) == 0 {
 		return errors.New("graph has no nodes")
 	}
-	if len(g.Nodes) > maxNodes || len(g.Edges) > maxEdges {
-		return fmt.Errorf("graph too large (max %d nodes, %d edges)", maxNodes, maxEdges)
+	if len(g.Nodes) > MaxNodes || len(g.Edges) > MaxEdges {
+		return fmt.Errorf("graph too large (max %d nodes, %d edges)", MaxNodes, MaxEdges)
 	}
-	ids := map[string]bool{}
+	kinds := map[string]Kind{}
 	for _, n := range g.Nodes {
-		if n.ID == "" || len(n.ID) > 64 || len(n.Label) > 64 {
+		if n.ID == "" || len(n.ID) > 64 || utf8.RuneCountInString(n.Label) > 64 || len(n.Service) > 64 {
 			return fmt.Errorf("node id/label missing or too long: %q", n.ID)
 		}
-		if ids[n.ID] {
+		if _, exists := kinds[n.ID]; exists {
 			return fmt.Errorf("duplicate node id %q", n.ID)
 		}
-		ids[n.ID] = true
+		kinds[n.ID] = n.Kind
 		if _, ok := Catalog[n.Kind]; !ok {
 			return fmt.Errorf("node %q: unknown kind %q", n.ID, n.Kind)
 		}
@@ -80,20 +94,68 @@ func (g Graph) Validate() error {
 				return fmt.Errorf("node %q: %s out of range [0, %g]", n.ID, name, v.max)
 			}
 		}
-		if n.Kind != Client && n.Capacity <= 0 {
-			return fmt.Errorf("node %q: capacity must be > 0", n.ID)
+		if n.Kind != Client && n.Capacity < 1e-6 {
+			return fmt.Errorf("node %q: capacity must be at least 0.000001", n.ID)
 		}
 	}
+	seenEdges := make(map[Edge]bool, len(g.Edges))
 	for _, e := range g.Edges {
-		if !ids[e.From] || !ids[e.To] {
+		if kinds[e.From] == "" || kinds[e.To] == "" {
 			return fmt.Errorf("edge %s->%s references unknown node", e.From, e.To)
 		}
 		if e.From == e.To {
 			return fmt.Errorf("edge %s->%s is a self loop", e.From, e.To)
 		}
+		if kinds[e.To] == Client {
+			return fmt.Errorf("edge %s->%s sends traffic to a client", e.From, e.To)
+		}
+		if seenEdges[e] {
+			return fmt.Errorf("duplicate edge %s->%s", e.From, e.To)
+		}
+		seenEdges[e] = true
+	}
+	if err := validateRequestTypes(g.RequestTypes, seenEdges); err != nil {
+		return err
 	}
 	if _, err := topoOrder(g); err != nil {
 		return err
+	}
+	return nil
+}
+
+func validateRequestTypes(types []RequestType, edges map[Edge]bool) error {
+	if len(types) > MaxRequestTypes {
+		return fmt.Errorf("at most %d request types are supported", MaxRequestTypes)
+	}
+	ids := make(map[string]bool, len(types))
+	var total float64
+	for _, req := range types {
+		if req.ID == "" || len(req.ID) > 64 || ids[req.ID] {
+			return fmt.Errorf("request type ID is missing, too long or duplicated: %q", req.ID)
+		}
+		if utf8.RuneCountInString(req.Label) > 64 || math.IsNaN(req.Weight) || req.Weight < 0 || req.Weight > 1000 {
+			return fmt.Errorf("request type %q needs a label of at most 64 characters and a weight from 0 to 1000", req.ID)
+		}
+		ids[req.ID] = true
+		total += req.Weight
+		if math.IsNaN(req.QueueableShare) || req.QueueableShare < 0 || req.QueueableShare > 1 {
+			return fmt.Errorf("queueable share for request type %q must be 0..1", req.ID)
+		}
+		for _, routes := range [][]Edge{req.Routes, req.QueueRoutes} {
+			if len(routes) > len(edges) {
+				return fmt.Errorf("too many routes for request type %q", req.ID)
+			}
+			seen := make(map[Edge]bool, len(routes))
+			for _, route := range routes {
+				if !edges[route] || seen[route] {
+					return fmt.Errorf("request type %q has an unknown or repeated route %s->%s", req.ID, route.From, route.To)
+				}
+				seen[route] = true
+			}
+		}
+	}
+	if len(types) > 0 && total == 0 {
+		return errors.New("at least one request type needs a positive weight")
 	}
 	return nil
 }

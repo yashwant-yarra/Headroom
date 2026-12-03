@@ -26,9 +26,11 @@ export function Readouts(props: {
   state: SimState | null
   history: Sample[]
   rps: number
+  hasComponents: boolean
   setRps: (n: number) => void
   running: boolean
   toggle: () => void
+  onReset: () => void
   spiking: boolean
   spike: () => void
 }) {
@@ -53,9 +55,10 @@ export function Readouts(props: {
           />
           <output>{fmt(props.rps)} req/s</output>
         </label>
-        <button className={`btn${props.spiking ? ' btn--hot' : ''}`} onClick={props.spike} disabled={props.spiking}>
+        <button className={`btn${props.spiking ? ' btn--hot' : ''}`} onClick={props.spike} disabled={!props.hasComponents || props.spiking}>
           {props.spiking ? 'Spiking' : 'Spike ×3'}
         </button>
+        <button type="button" className="btn" aria-label="Reset live simulation" onClick={props.onReset} disabled={!props.hasComponents}>Reset</button>
       </div>
       <div className="meter">
         <span className="meter__label">Served</span>

@@ -2,12 +2,16 @@
 
 Draw a system design, turn up the traffic, and watch where it breaks. Claude explains the bottleneck and proposes fixes you can apply in one click.
 
+Choose **System Design** from the home page to open the simulator. The home page examples open a fresh canvas and leave your autosaved workspace intact. **Application Design** is coming soon.
+
 ![Headroom: three app servers overloaded behind a load balancer](docs/screenshot.jpg)
 
 ## What you can do
 
 - **Build a design.** Drag users, CDNs, API gateways, load balancers, rate limiters, app servers, caches, queues, databases, search indexes, object storage and external APIs onto the canvas and connect them.
 - **Watch it under load.** Requests flow as particles. Each component fills like a gauge as it gets busier: amber under strain, red once it's overloaded and dropping requests.
+- **Mix request types.** In the Traffic tab, name the requests, set their relative weights and choose the connections each type uses at a branch. The Mixed reads and writes example sends 80% of traffic through a cache and 20% straight to the same database.
+- **Queue part of a request type.** Set its queueable share and choose any route overrides in the Traffic tab. The Checkout with queueable orders example sends 75% of orders through a queue and 25% to the workers directly.
 - **Run a load test.** Ramp, spike or hold traffic for up to 10 minutes on the server. The report shows where the design tops out, which component maxes out first, and when requests start failing.
 - **Ask Claude or ChatGPT on your own plan.** Add Headroom as a connector once, then press Ask Claude or Ask ChatGPT. The assistant load-tests your design, tries a fix, and sends back a link that opens the fixed design.
 - **Or ask here with your own Anthropic API key.** Claude reads the design and the load-test report, names the bottleneck, and proposes concrete changes. Apply one and the test re-runs so you can see if it worked.
@@ -20,19 +24,22 @@ One simulation engine in Go (`engine/`) runs in two places:
 - **In the browser**, compiled to WebAssembly, for the live preview at 10 ticks per second.
 - **On the server**, natively, for load tests.
 
-The live view and the load-test report always agree because they're the same code.
+The live preview and load tests use the same model. The preview follows your traffic controls, while a load test starts fresh and follows the chosen profile.
 
 The model is deliberately simple, so it's easy to reason about:
 - A component's capacity is req/s per replica times its replicas.
 - Above 100% utilization it buffers requests, then drops them once the buffer is full.
 - Latency grows as `base / (1 − utilization)`, plus the time spent waiting in the buffer.
-- Load balancers, API gateways, rate limiters and queues split traffic across their outputs; servers call every dependency.
+- Clients, load balancers, API gateways, rate limiters and queues split traffic across their outputs. Servers call every dependency, and pub/sub topics deliver every message to each subscriber.
 - A rate limiter has no buffer: it rejects everything above its limit at once.
 - Caches and CDNs answer their hit rate and forward the misses. Queues trade errors for delay.
+- Synchronous throughput estimates how many requests offered in a tick complete along their required paths. Fan-out estimates assume independent dependency outcomes.
+- Queueable traffic responds when its first queue or pub/sub topic accepts it. A full queue rejects new arrivals while previously accepted work continues to drain. A path without a queue or topic uses the standard response timing.
+- The live preview and load tests use the saved request mix. Request types share each component's capacity and backlog. Load-test reports show peak traffic, response latency, failure rate, and ending throughput for synchronous and queueable traffic.
 
 The AI endpoint (`internal/ai`) sends Claude the graph and results and asks for a structured answer of the changes to make.
 
-The site has no AI key of its own. Visitors paste their own Anthropic key, which is used for that request only and never stored or logged, so they pay for their own usage.
+Visitors pay for their own Anthropic usage. The browser remembers their key for the current tab. The server forwards it to Anthropic for each request and keeps it out of server storage and logs.
 
 ### Connector for Claude and ChatGPT
 
@@ -60,11 +67,13 @@ web/             React + Vite + React Flow frontend
 
 ## Run locally
 
-Requires Go 1.26+ and Node 22+.
+Requires Go 1.26+ and Node 22.12+.
 
 ```bash
 make dev               # API on :8080, app on http://localhost:5173
 ```
+
+You can also run `npm run dev` from `web/` after installing dependencies. Both commands wait for the Go API before opening the Vite server. Set `PORT` before starting if you need a different API port.
 
 Run the tests:
 
@@ -94,6 +103,14 @@ gcloud run deploy headroom --source . --region us-central1 \
 ```
 
 No secrets are needed: AI usage is paid by each visitor, through their own key or their own Claude or ChatGPT plan. Set a budget alert in GCP Billing for the hosting itself.
+
+### Enable sign-in and saved designs
+
+1. Register a web app in a Firebase project for Headroom. Enable Google in Firebase Authentication, add your Headroom hostname to Authorized domains, and create the default Cloud Firestore database. Add `localhost` to Authorized domains if you plan to sign in during local development.
+2. Deploy the owner-only library rules and indexes with `firebase deploy --only firestore --project YOUR_FIREBASE_PROJECT`. Use a dedicated Firebase project, or merge these rules and index settings with those already deployed to a shared project.
+3. Set `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`, and `FIREBASE_APP_ID` on the Go server using the Firebase web app values. For local development put the values in a root `.env` file copied from `.env.example`, then run `make dev`. Already exported values take precedence. For Cloud Run set the values on the service and deploy the revision. These four values are published as client configuration. The browser uses the signed-in account and Firestore rules to access its saved copies.
+
+Open **My designs**, sign in with Google, and use **Save a copy** to store the current canvas under a name. Opening a saved copy uses a separate canvas and leaves browser autosave for the main workspace. Each save keeps the previous copies in your library.
 
 ## License
 
