@@ -27,14 +27,9 @@ const maxBody = 256 << 10
 func main() {
 	port := envOr("PORT", "8080")
 	srv := &server{
-		ownerKey:  os.Getenv("ANTHROPIC_API_KEY"),
 		loadtests: newLimiter(rate.Every(2*time.Second), 10), // ~30/min per visitor
-		analyses:  newLimiter(rate.Every(6*time.Minute), 5),  // ~10/hour per visitor on the owner's key
 		mcpCalls:  newLimiter(rate.Every(time.Second), 30),   // tool calls from Claude or ChatGPT
 		analyze:   ai.Analyze,
-	}
-	if srv.ownerKey == "" {
-		log.Print("ANTHROPIC_API_KEY not set: AI works only with a visitor's own key")
 	}
 	mux := srv.routes(envOr("STATIC_DIR", "web/dist"))
 	log.Printf("listening on :%s", port)
@@ -49,9 +44,7 @@ func envOr(k, d string) string {
 }
 
 type server struct {
-	ownerKey  string
 	loadtests *limiter
-	analyses  *limiter
 	mcpCalls  *limiter
 	analyze   func(context.Context, string, ai.Input) (ai.Advice, error)
 }
@@ -61,7 +54,7 @@ func (s *server) routes(staticDir string) *http.ServeMux {
 	mux.HandleFunc("POST /api/loadtest", s.handleLoadTest)
 	mux.HandleFunc("POST /api/analyze", s.handleAnalyze)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]bool{"ownerKey": s.ownerKey != ""})
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	// Claude and ChatGPT call this from their servers, so the limit is per calling address.
 	mcpH := connector.Handler()
@@ -100,18 +93,11 @@ func (s *server) handleLoadTest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleAnalyze(w http.ResponseWriter, r *http.Request) {
-	// A visitor's own key is used for this request only: never logged or stored.
+	// The AI runs only on the visitor's own key, used for this request only: never logged or stored.
 	key := strings.TrimSpace(r.Header.Get("X-Anthropic-Key"))
 	if key == "" {
-		if s.ownerKey == "" {
-			writeErr(w, http.StatusServiceUnavailable, "The shared AI isn't set up on this server. Add your own Anthropic API key to use it.")
-			return
-		}
-		if !s.analyses.allow(clientIP(r)) {
-			writeErr(w, http.StatusTooManyRequests, "You've used the shared AI allowance for now. Add your own Anthropic API key to keep going, or try again later.")
-			return
-		}
-		key = s.ownerKey
+		writeErr(w, http.StatusUnauthorized, "Add your Anthropic API key to ask here.")
+		return
 	}
 	var in ai.Input
 	if !decode(w, r, &in) {
@@ -125,7 +111,7 @@ func (s *server) handleAnalyze(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	advice, err := s.analyze(ctx, key, in)
 	if err != nil {
-		status, msg := aiError(err, key != s.ownerKey)
+		status, msg := aiError(err)
 		log.Printf("analyze: %d: %v", status, err) // errors never contain the key
 		writeErr(w, status, msg)
 		return
@@ -133,17 +119,17 @@ func (s *server) handleAnalyze(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, advice)
 }
 
-func aiError(err error, visitorKey bool) (int, string) {
+func aiError(err error) (int, string) {
 	if errors.Is(err, ai.ErrRefused) {
 		return http.StatusUnprocessableEntity, "The AI declined to analyze this design. Try changing it and asking again."
 	}
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) {
 		switch {
-		case apiErr.StatusCode == http.StatusUnauthorized && visitorKey:
+		case apiErr.StatusCode == http.StatusUnauthorized:
 			return http.StatusBadRequest, "Anthropic rejected that API key. Check it and try again."
 		case apiErr.StatusCode == http.StatusTooManyRequests:
-			return http.StatusTooManyRequests, "The AI is busy right now. Try again in a minute, or add your own Anthropic API key."
+			return http.StatusTooManyRequests, "Anthropic is rate-limiting your key. Try again in a minute."
 		}
 	}
 	return http.StatusBadGateway, "The AI couldn't be reached. Try again in a moment."

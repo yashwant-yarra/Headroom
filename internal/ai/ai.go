@@ -124,7 +124,7 @@ func TrimReport(r *engine.Report) *engine.Report {
 	return &c
 }
 
-// Analyze calls Claude with apiKey. Callers choose the key (owner's or visitor's).
+// Analyze calls Claude with the visitor's own apiKey.
 func Analyze(ctx context.Context, apiKey string, in Input) (Advice, error) {
 	in.Report = TrimReport(in.Report)
 	payload, err := json.Marshal(in)

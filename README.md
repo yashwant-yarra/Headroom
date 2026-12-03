@@ -10,7 +10,7 @@ Draw a system design, turn up the traffic, and watch where it breaks. Claude exp
 - **Watch it under load.** Requests flow as particles. Each component fills like a gauge as it gets busier: amber under strain, red once it's overloaded and dropping requests.
 - **Run a load test.** Ramp, spike or hold traffic for up to 10 minutes on the server. The report shows where the design tops out, which component maxes out first, and when requests start failing.
 - **Ask Claude or ChatGPT on your own plan.** Add Headroom as a connector once, then press Ask Claude or Ask ChatGPT. The assistant load-tests your design, tries a fix, and sends back a link that opens the fixed design.
-- **Or ask here.** Claude reads the design and the load-test report, names the bottleneck, and proposes concrete changes. Apply one and the test re-runs so you can see if it worked.
+- **Or ask here with your own Anthropic API key.** Claude reads the design and the load-test report, names the bottleneck, and proposes concrete changes. Apply one and the test re-runs so you can see if it worked.
 - **Share it.** A design fits in a link. Your work also autosaves in the browser.
 
 ## How it works
@@ -31,7 +31,7 @@ The model is deliberately simple, so it's easy to reason about:
 
 The AI endpoint (`internal/ai`) sends Claude the graph and results and asks for a structured answer of the changes to make.
 
-Requests use the site owner's key, rate-limited per visitor. Visitors can also paste their own Anthropic key, which is used for that request only and never stored or logged.
+The site has no AI key of its own. Visitors paste their own Anthropic key, which is used for that request only and never stored or logged, so they pay for their own usage.
 
 ### Connector for Claude and ChatGPT
 
@@ -62,7 +62,6 @@ web/             React + Vite + React Flow frontend
 Requires Go 1.26+ and Node 22+.
 
 ```bash
-cp .env.example .env   # optional: add ANTHROPIC_API_KEY for the shared AI
 make dev               # API on :8080, app on http://localhost:5173
 ```
 
@@ -80,28 +79,20 @@ make run               # http://localhost:8080
 
 ## Deploy to Google Cloud Run
 
-Run these one-time setup commands in your GCP project:
+Enable the APIs once in your GCP project:
 
 ```bash
-gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
-printf '%s' "$ANTHROPIC_API_KEY" | gcloud secrets create anthropic-api-key --data-file=-
-PROJECT_NUMBER=$(gcloud projects describe "$(gcloud config get-value project)" --format='value(projectNumber)')
-gcloud secrets add-iam-policy-binding anthropic-api-key \
-  --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
-  --role=roles/secretmanager.secretAccessor
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
 ```
 
 Deploy, building from the `Dockerfile`:
 
 ```bash
 gcloud run deploy headroom --source . --region us-central1 \
-  --allow-unauthenticated --max-instances 3 \
-  --set-secrets ANTHROPIC_API_KEY=anthropic-api-key:latest
+  --allow-unauthenticated --max-instances 3
 ```
 
-**Cost controls.** Set a monthly spend limit in the Anthropic Console and a budget alert in GCP Billing.
-
-The per-visitor rate limits are held in memory per instance, so `--max-instances` also caps how many AI calls can run at once. Without `ANTHROPIC_API_KEY` set, the AI works only for visitors who bring their own key.
+No secrets are needed: AI usage is paid by each visitor, through their own key or their own Claude or ChatGPT plan. Set a budget alert in GCP Billing for the hosting itself.
 
 ## License
 

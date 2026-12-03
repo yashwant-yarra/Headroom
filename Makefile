@@ -1,6 +1,4 @@
-# Loads ANTHROPIC_API_KEY from .env when present.
 SHELL := /bin/bash
-ENV := set -a; [ -f .env ] && . ./.env; set +a;
 
 .PHONY: wasm web build dev test run
 
@@ -20,8 +18,8 @@ test:
 
 # API on :8080 and Vite on :5173 (proxies /api). Ctrl-C stops both.
 dev: wasm
-	$(ENV) trap 'kill 0' EXIT; go run ./cmd/server & (cd web && npm run dev)
+	trap 'kill 0' EXIT; go run ./cmd/server & (cd web && npm run dev)
 
 # Production-like: one server on :8080 serving the built app.
 run: build
-	$(ENV) ./bin/server
+	./bin/server

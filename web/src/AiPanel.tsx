@@ -35,7 +35,6 @@ export function AiPanel({ graph, rps, live, report, labelOf, onHighlight, onAppl
   const [advice, setAdvice] = useState<Advice | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [needKey, setNeedKey] = useState(false)
   const [key, setKey] = useState(() => sessionStorage.getItem(KEY_STORE) ?? '')
   const [applied, setApplied] = useState<number | null>(null)
 
@@ -44,15 +43,11 @@ export function AiPanel({ graph, rps, live, report, labelOf, onHighlight, onAppl
     setError(null)
     setApplied(null)
     try {
-      const headers: Record<string, string> = key ? { 'X-Anthropic-Key': key } : {}
-      const a = await api<Advice>('/api/analyze', { graph, rps, live: report ? undefined : live ?? undefined, report: report ?? undefined }, headers)
+      const a = await api<Advice>('/api/analyze', { graph, rps, live: report ? undefined : live ?? undefined, report: report ?? undefined }, { 'X-Anthropic-Key': key })
       setAdvice(a)
-      setNeedKey(false)
       onHighlight(a.bottleneckNodeId || null)
     } catch (e) {
-      const err = e as ApiError
-      setError(err.message)
-      if (err.status === 429 || err.status === 503 || (err.status === 400 && key)) setNeedKey(true)
+      setError((e as ApiError).message)
     } finally {
       setBusy(false)
     }
@@ -92,37 +87,32 @@ export function AiPanel({ graph, rps, live, report, labelOf, onHighlight, onAppl
         </details>
       </section>
 
-      <h3 className="plan__title">Or ask here</h3>
+      <h3 className="plan__title">Or ask here with your Anthropic API key</h3>
       <p className="field__hint">
         {report
           ? 'Claude reads your design and the last load test, then explains what broke.'
           : 'Claude reads your design and the live numbers. Run a load test first for a deeper answer.'}
       </p>
-      <button className="btn btn--primary" onClick={ask} disabled={busy}>
-        {busy ? 'Reading your design…' : advice ? 'Ask again' : 'Explain what’s breaking'}
-      </button>
+      <form
+        className="byok"
+        onSubmit={(e) => {
+          e.preventDefault()
+          sessionStorage.setItem(KEY_STORE, key)
+          void ask()
+        }}
+      >
+        <label className="field">
+          <span className="field__label">Your Anthropic API key</span>
+          <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value.trim())} placeholder="sk-ant-…" />
+          <span className="field__hint">
+            Kept in this tab only. It passes through this site's server to Anthropic for each request and is never stored or logged. Usage is billed to your Anthropic account.
+          </span>
+        </label>
+        <button className="btn btn--primary" disabled={busy || !key}>
+          {busy ? 'Reading your design…' : advice ? 'Ask again' : 'Explain what’s breaking'}
+        </button>
+      </form>
       {error && <p className="error" role="alert">{error}</p>}
-
-      {needKey && (
-        <form
-          className="byok"
-          onSubmit={(e) => {
-            e.preventDefault()
-            sessionStorage.setItem(KEY_STORE, key)
-            setNeedKey(false)
-            void ask()
-          }}
-        >
-          <label className="field">
-            <span className="field__label">Your Anthropic API key</span>
-            <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value.trim())} placeholder="sk-ant-…" />
-            <span className="field__hint">
-              Kept in this tab only. It passes through this site's server to Anthropic for each request and is never stored or logged.
-            </span>
-          </label>
-          <button className="btn" disabled={!key}>Use my key</button>
-        </form>
-      )}
 
       {advice && (
         <section className="advice" aria-live="polite">
