@@ -21,7 +21,10 @@ import (
 	"github.com/yashwant-yarra/Headroom/internal/ai"
 )
 
-const maxLink = 16 << 10
+const (
+	maxLink   = 16 << 10
+	maxDesign = 256 << 10 // decompressed characters; the web API takes designs up to the same size
+)
 
 // Design mirrors the web app's packed share-link form: [id, params, x, y] and [from, to].
 type Design struct {
@@ -81,6 +84,9 @@ func Decode(link string) (Design, error) {
 	if q, err := url.ParseQuery(v); err == nil && q.Get("d") != "" {
 		v = q.Get("d")
 	}
+	if expandedSize(v, maxDesign) > maxDesign {
+		return Design{}, errors.New("that design is too large")
+	}
 	raw, err := lzstring.DecompressFromEncodedURIComponent(v)
 	if err != nil || raw == "" {
 		return Design{}, errors.New("that isn't a Headroom share link: copy it with the Share button")
@@ -88,6 +94,9 @@ func Decode(link string) (Design, error) {
 	var p packed
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
 		return Design{}, errors.New("that share link is damaged: copy it again with the Share button")
+	}
+	if len(p.E) > engine.MaxEdges || len(p.L) > len(p.E) { // before Graph matches them up
+		return Design{}, fmt.Errorf("share link has too many connections (max %d)", engine.MaxEdges)
 	}
 	if p.R < 0 || p.R > 1e6 {
 		return Design{}, errors.New("share link traffic must be 0..1e6 requests per second")
@@ -110,6 +119,67 @@ func Decode(link string) (Design, error) {
 		d.Nodes = append(d.Nodes, pn)
 	}
 	return d, d.Graph().Validate()
+}
+
+const linkAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-$"
+
+// expandedSize returns how many characters v decompresses to, without decompressing it:
+// a 16 KB link can expand to over 30 MB and take far more memory on the way. It follows
+// the LZ stream keeping only each phrase's length, and stops once the total passes limit.
+func expandedSize(v string, limit int) int {
+	v = strings.ReplaceAll(v, " ", "+") // as the decompressor does
+	pos := 0                            // in bits, 6 per character
+	read := func(n int) (x int) {
+		for i := range n {
+			if pos/6 < len(v) {
+				x |= max(0, strings.IndexByte(linkAlphabet, v[pos/6])) >> (5 - pos%6) & 1 << i
+			}
+			pos++
+		}
+		return x
+	}
+	first := read(2)
+	if first == 2 { // end marker
+		return 0
+	}
+	if first < 2 {
+		read(8 << first)
+	}
+	phrases := []int{1, 1, 1, 1} // length by code; 0-2 are markers
+	width, room := 3, 4          // bits per code, and codes left before it grows
+	grow := func() {
+		if room == 0 {
+			room = 1 << width
+			width++
+		}
+	}
+	total, last := 1, 1
+	for total <= limit && pos < 6*len(v) {
+		code := read(width)
+		if code == 2 {
+			break
+		}
+		if code < 2 { // a new character, 8 or 16 bits
+			read(8 << code)
+			code = len(phrases)
+			phrases = append(phrases, 1)
+			room--
+		}
+		grow()
+		if code > len(phrases) { // damaged: the decompressor reports it
+			break
+		}
+		size := last + 1 // a code one past the end repeats the last phrase plus its first character
+		if code < len(phrases) {
+			size = phrases[code]
+		}
+		phrases = append(phrases, last+1)
+		room--
+		grow()
+		total += size
+		last = size
+	}
+	return total
 }
 
 // Encode returns the "d" value the web app reads from #d=.
