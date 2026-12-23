@@ -519,6 +519,8 @@ a.btn { color: inherit; text-decoration: none; }
 .fit > summary { cursor: pointer; font-weight: 650; }
 .fit > *:not(summary) { margin-top: 0.75rem; }
 .fit textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 0.8rem; resize: vertical; }
+.fit .fit__prose { font-family: inherit; font-size: 0.88rem; }
+.fit__check { display: flex; gap: 0.5rem; align-items: baseline; font-size: 0.88rem; }
 .fit__result { display: flex; flex-direction: column; gap: 0.6rem; }
 .fit__table { width: 100%; border-collapse: collapse; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 .fit__table caption { text-align: left; color: var(--line-dim); padding-bottom: 0.3rem; }

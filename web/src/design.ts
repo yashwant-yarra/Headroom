@@ -33,11 +33,11 @@ type EdgeLatency = Route & { ms: number }
 export const latencyOf = (e: Edge) => (e.data?.latencyMs as number | undefined) ?? 0
 
 // Keep topology separate from optional port placement for older links and the connector.
-type Packed = { n: [string, NodeParams, number, number][]; e: [string, string][]; r: number; q?: RequestType[]; h?: EdgePlacement[]; l?: EdgeLatency[]; o?: Slo }
+export type Packed = { n: [string, NodeParams, number, number][]; e: [string, string][]; r: number; q?: RequestType[]; h?: EdgePlacement[]; l?: EdgeLatency[]; o?: Slo }
 
 export const pack = (d: Design) => compressToEncodedURIComponent(JSON.stringify(toPacked(d)))
 
-function toPacked(d: Design): Packed {
+export function toPacked(d: Design): Packed {
   const placements = d.edges.flatMap(({ source, target, sourceHandle, targetHandle }) => {
     const bottom = sourceHandle === 'bottom'
     const top = targetHandle === 'top'
@@ -95,7 +95,8 @@ function validParams(data: NodeParams): boolean {
   })
 }
 
-function fromPacked(p: Packed, catalog: Catalog): Design | null {
+// fromPacked is the trust boundary for designs read from links and files.
+export function fromPacked(p: Packed, catalog: Catalog): Design | null {
   if (!p || typeof p !== 'object') return null
   try {
     if (!Array.isArray(p.n) || !Array.isArray(p.e) || !Number.isFinite(p.r) || p.r < 0 || p.r > 1e6) return null

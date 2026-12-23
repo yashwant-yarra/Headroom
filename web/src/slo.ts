@@ -12,8 +12,8 @@ const pct = (n: number) => `${(n * 100).toFixed(n < 0.1 ? 1 : 0)}%`
 const usd = (n: number) => `$${Math.round(n).toLocaleString()}`
 
 // checkSlo compares a load test's worst moments with the targets. cost is the
-// monthly cost the test points to.
-export function checkSlo(report: Report, slo: Slo, cost: number): SloCheck[] {
+// monthly cost the test points to. With catchUp, queues also have to be all but empty at the end.
+export function checkSlo(report: Report, slo: Slo, cost: number, catchUp = false): SloCheck[] {
   const checks: SloCheck[] = []
   if (slo.p99Ms !== undefined) checks.push({ label: 'p99 latency', target: `under ${ms(slo.p99Ms)}`, actual: ms(report.peakP99Ms), pass: report.peakP99Ms <= slo.p99Ms })
   if (slo.errorRate !== undefined) {
@@ -24,5 +24,9 @@ export function checkSlo(report: Report, slo: Slo, cost: number): SloCheck[] {
     })
   }
   if (slo.costPerMonth !== undefined) checks.push({ label: 'Cost', target: `under ${usd(slo.costPerMonth)}/mo`, actual: `${usd(cost)}/mo`, pass: cost <= slo.costPerMonth })
+  if (catchUp) {
+    const left = Math.round(report.leftInQueues ?? 0)
+    checks.push({ label: 'Left in queues', target: 'under 1,000', actual: left.toLocaleString('en-US'), pass: left < 1000 })
+  }
   return checks
 }
