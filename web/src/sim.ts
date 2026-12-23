@@ -29,6 +29,8 @@ export type NodeParams = {
   hotShare?: number // database: share of requests that go to the busiest shard
   maxConcurrent?: number // server: requests one replica holds at once
   service?: string // cloud service this stands for, e.g. "aws.sqs"
+  pricePerMonth?: number // USD per replica, instead of the list price
+  pricePerMillion?: number // USD per million requests, instead of the list price
   width?: number // group boxes only
   height?: number
 }
@@ -147,6 +149,8 @@ export type Report = {
   peakP99Ms: number
   slowest?: TimeSpent & { atS: number; rps: number; latencyMs: number } // when responses took longest
   peakReplicas?: Record<string, number>
+  meanReplicas?: Record<string, number>
+  meanIn?: Record<string, number>
   atLimit?: string[] // servers that held as many requests at once as they can
   finalLatencyMs: number
   finalThroughput: number

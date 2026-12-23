@@ -139,11 +139,12 @@ const trimmedSamples = 30
 // TrimReport keeps the prompt small: about 30 samples tell the story. They are the first, the
 // last and the worst moment of each stretch between, so a short failure isn't lost.
 func TrimReport(r *engine.Report) *engine.Report {
-	if r == nil || len(r.Series) <= trimmedSamples && len(r.Profile.Points) == 0 {
+	if r == nil {
 		return r
 	}
 	c := *r
-	c.Profile.Points = nil // the samples show the same traffic
+	c.MeanIn, c.MeanReplicas = nil, nil // only for working out costs
+	c.Profile.Points = nil              // the samples show the same traffic
 	if n := len(r.Series); n > trimmedSamples {
 		c.Series = make([]engine.Sample, trimmedSamples)
 		c.Series[0], c.Series[trimmedSamples-1] = r.Series[0], r.Series[n-1]

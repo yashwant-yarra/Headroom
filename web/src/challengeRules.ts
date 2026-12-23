@@ -1,5 +1,6 @@
 // Imports name their .ts files so `node --test` can run this without a bundler.
 import { reaches, type Design } from './design.ts'
+import { listPrice } from './cost.ts'
 import { serviceById } from './services.ts'
 import type { Catalog, NodeParams } from './sim'
 
@@ -8,7 +9,9 @@ const capacityIsASetting = new Set(['ratelimiter', 'queue'])
 
 // challengeIssue says why a design can't pass a challenge yet, or returns null if it can. Users have to
 // reach a database, and components keep their standard figures: those cost nothing here, so raising one
-// would beat any target. A busy shard keeps its share of requests for the same reason. start is the design the challenge opens with.
+// would beat any target. A busy shard keeps its share of requests,
+// and components their list prices, for the same reason. start is the design
+// the challenge opens with.
 export function challengeIssue({ nodes, edges }: Pick<Design, 'nodes' | 'edges'>, start: Design, catalog: Catalog): string | null {
   const users = nodes.filter((n) => n.data.kind === 'client')
   const databases = nodes.filter((n) => n.data.kind === 'database')
@@ -33,6 +36,10 @@ export function challengeIssue({ nodes, edges }: Pick<Design, 'nodes' | 'edges'>
     const latency = Math.min(...standards.map((p) => p.latencyMs ?? Infinity))
     if (data.kind === 'database' && (data.shards ?? 1) > 1 && (data.hotShare ?? 0) < hottest) {
       return `Set ${name} back to ${Math.round(hottest * 100)}% of requests on the busiest shard. More shards don't spread one busy customer.`
+    }
+    const list = listPrice(data)
+    if ((data.pricePerMonth ?? Infinity) < (list.month ?? 0) || (data.pricePerMillion ?? Infinity) < (list.million ?? 0)) {
+      return `Clear the price you set on ${name}. Challenges use list prices.`
     }
     if ((data.latencyMs ?? 0) < latency) return `Set ${name} back to ${latency} ms base latency.`
   }

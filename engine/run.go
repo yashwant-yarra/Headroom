@@ -104,6 +104,8 @@ type Report struct {
 	PeakP99Ms       float64            `json:"peakP99Ms"`
 	Slowest         *Slowest           `json:"slowest,omitempty"`      // where the time went when responses took longest
 	PeakReplicas    map[string]float64 `json:"peakReplicas,omitempty"` // autoscaled components only
+	MeanIn          map[string]float64 `json:"meanIn,omitempty"`       // average requests per second that reached each component
+	MeanReplicas    map[string]float64 `json:"meanReplicas,omitempty"` // autoscaled components only
 	AtLimit         []string           `json:"atLimit,omitempty"`      // servers that held as many requests at once as they can
 	FinalLatencyMs  float64            `json:"finalLatencyMs"`
 	FinalThroughput float64            `json:"finalThroughput"`
@@ -206,7 +208,7 @@ func Run(g Graph, p Profile) (Report, error) {
 		}
 		troubled[i] = append(troubled[i], o)
 	}
-	r := Report{Profile: p, PeakUtil: map[string]float64{}}
+	r := Report{Profile: p, PeakUtil: map[string]float64{}, MeanIn: map[string]float64{}}
 	for i, req := range g.RequestTypes {
 		summary := RequestReport{ID: req.ID, Label: req.Label, Share: s.lanes[i].share, QueueableShare: req.QueueableShare}
 		if j := s.asyncLane[i]; j >= 0 {
@@ -237,11 +239,13 @@ func Run(g Graph, p Profile) (Report, error) {
 		st = s.Step(dt)
 		for _, n := range g.Nodes {
 			u := st.Nodes[n.ID].Util
+			r.MeanIn[n.ID] += st.Nodes[n.ID].In * dt / p.DurationS
 			r.PeakUtil[n.ID] = math.Max(r.PeakUtil[n.ID], u)
 			if n.MaxReplicas > baseReplicas(n) {
 				if r.PeakReplicas == nil {
-					r.PeakReplicas = map[string]float64{}
+					r.PeakReplicas, r.MeanReplicas = map[string]float64{}, map[string]float64{}
 				}
+				r.MeanReplicas[n.ID] += st.Nodes[n.ID].Replicas * dt / p.DurationS
 				r.PeakReplicas[n.ID] = math.Max(r.PeakReplicas[n.ID], st.Nodes[n.ID].Replicas)
 			}
 			if st.Nodes[n.ID].AtLimit && !slices.Contains(r.AtLimit, n.ID) {

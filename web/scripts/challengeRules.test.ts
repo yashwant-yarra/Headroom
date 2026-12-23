@@ -54,3 +54,9 @@ test('a busy shard stays busy', () => {
   assert.equal(check({ shards: 1 }), null) // not split at all
   assert.equal(issue([start.nodes[0], start.nodes[1], split({})]), null) // nothing was busy to begin with
 })
+
+test('prices cannot be lowered', () => {
+  assert.match(withApp({ pricePerMonth: 1 })!, /Clear the price you set on App Server/)
+  assert.match(withApp({ service: 'aws.lambda', pricePerMillion: 0 })!, /list prices/)
+  assert.equal(withApp({ pricePerMonth: 90 }), null)
+})

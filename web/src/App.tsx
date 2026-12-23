@@ -16,7 +16,7 @@ import { accountError, accountsUnconfigured, useAccountSession } from './account
 import { AiPanel } from './AiPanel'
 import { DesignLibrary } from './DesignLibrary'
 import { applyChanges, bypass, edge, exportJSON, importJSON, pack, reaches, toGraph, toNode, unpack, updateRoutes, type Design, type SysNode as SysNodeT } from './design'
-import { monthlyCost } from './cost'
+import { monthlyCost, testedUsage } from './cost'
 import { useSnapshotHistory } from './history'
 import { challenges, isChallengeRun, markPassed, passedChallenges, type Challenge } from './challenges'
 import { challengeIssue } from './challengeRules'
@@ -192,7 +192,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
     try {
       const r = await api<Report>('/api/loadtest', { graph: g, profile })
       // Priced now, as tested: later edits must not change what this result cost.
-      if (request === testRequest.current) setReport({ r, key: JSON.stringify(g), cost: monthlyCost(g.nodes, (id) => r.peakReplicas?.[id]) })
+      if (request === testRequest.current) setReport({ r, key: JSON.stringify(g), cost: monthlyCost(g.nodes, testedUsage(r)) })
     } catch (e) {
       if (request === testRequest.current) setTestError((e as Error).message)
     } finally {
@@ -679,7 +679,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
         onReset={resetPreview}
         spiking={spikeLeft > 0}
         spike={() => setSpikeLeft(SPIKE_SECONDS)}
-        cost={monthlyCost(graph.nodes, (id) => live?.nodes[id]?.replicas)}
+        cost={monthlyCost(graph.nodes, (id) => { const n = live?.nodes[id]; return n && { rps: n.in, replicas: n.replicas } })}
         slo={slo}
         chaos={chaos}
         setChaos={setChaos}

@@ -16,7 +16,7 @@ export function LoadTestPanel({ rps, canRun, report, running, error, onRun, labe
   slo: Slo
   onSlo: (slo: Slo) => void
   checks: SloCheck[] | null
-  cost: number // monthly cost at the report's peak replicas
+  cost: number // monthly cost the report points to
   baseline: Baseline | null
   onPin: () => void
   onUnpin: () => void
@@ -210,7 +210,7 @@ function Compare({ before, after }: { before: Baseline; after: Baseline }) {
     ['Failures began at', (b) => b.report.breakingRps ?? Infinity, (n) => n === Infinity ? 'never' : `${fmt(n)} req/s`, true],
     ['Worst failure rate', (b) => b.report.maxErrorRate, (n) => `${(n * 100).toFixed(1)}%`, false],
     ['Peak p99', (b) => b.report.peakP99Ms, ms, false],
-    ['Cost at peak', (b) => b.cost, (n) => `$${Math.round(n).toLocaleString()}/mo`, false],
+    ['Cost', (b) => b.cost, (n) => `$${Math.round(n).toLocaleString()}/mo`, false],
   ]
   return (
     <section aria-label="Compared with the baseline">

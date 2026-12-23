@@ -83,7 +83,7 @@ const paramTypes: Record<keyof NodeParams, 'string' | 'number'> = {
   kind: 'string', label: 'string', service: 'string', rps: 'number', capacity: 'number', replicas: 'number', latencyMs: 'number',
   hitRate: 'number', maxBacklog: 'number', degraded: 'number', timeoutMs: 'number', retries: 'number', maxReplicas: 'number',
   targetUtil: 'number', scaleDelayS: 'number', breakerThreshold: 'number', breakerCooldownS: 'number', warmupS: 'number',
-  readReplicas: 'number', shards: 'number', hotShare: 'number', maxConcurrent: 'number', width: 'number', height: 'number',
+  readReplicas: 'number', shards: 'number', hotShare: 'number', maxConcurrent: 'number', pricePerMonth: 'number', pricePerMillion: 'number', width: 'number', height: 'number',
 }
 
 // validParams checks field types only, so nothing on the canvas can crash on them; the engine checks ranges.

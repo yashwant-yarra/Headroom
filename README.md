@@ -18,7 +18,7 @@ Choose **System Design** from the home page to open the simulator. The home page
 - **See where the time goes.** The live preview and each report split the average response time by component, into working and waiting in line, with time on the network as its own part.
 - **Set targets and compare.** Give the design targets for p99, failures and monthly cost, and each load test shows pass or fail. Pin a result as a baseline, change the design, and run again to see the difference on the same chart.
 - **Take a challenge.** Pick one from the examples menu, such as scaling the monolith to 2,000 req/s under $1,500 a month, and pass its load test. Users have to reach a database, and components keep their standard capacity, latency and hit rate.
-- **Read the cost.** A rough monthly cost, from list prices per replica, sits next to latency (average and p99) and failure rate.
+- **Read the cost.** An estimated monthly cost sits next to latency (average and p99) and failure rate.
 - **Ask Claude or ChatGPT on your own plan.** Add Headroom as a connector once, then press Ask Claude or Ask ChatGPT. The assistant load-tests your design, tries a fix, and sends back a link that opens the fixed design.
 - **Or ask here with your own Anthropic API key.** Claude reads the design and the load-test report, names the bottleneck, and proposes concrete changes. Apply one and the test re-runs so you can see if it worked.
 - **Share it.** A design fits in a link, or export it as a JSON file and import it later. Your work also autosaves in the browser. Opening someone's link leaves that work alone: edits to a shared design are kept in the link itself, and **Open my draft** returns to yours. Undo with Ctrl+Z, redo with Ctrl+Shift+Z or Ctrl+Y, and duplicate the selected component with Ctrl+D.
@@ -49,6 +49,7 @@ The model is deliberately simple, so it's easy to reason about:
 - A database can be split into shards, each with its own replicas and read replicas. Requests spread evenly unless you say what share the busiest shard gets. That shard then fills up first, and its utilization is the one shown.
 - Service times vary: base latency is an average, and 1 request in 100 takes over 4.6 times as long even when nothing is busy. p95 and p99 include this.
 - A server can have a limit on requests at once, like a thread pool. Each request counts until every component it calls has answered, so a slow database can fill up the servers that call it. Timeouts and circuit breakers free them sooner. There is no limit unless you set one.
+- AWS and Google Cloud services cost their list price per replica and per million requests, from December 2026 (`web/src/prices.ts`). Everything else costs what is typical for its kind. You can set your own price on any component. Storage and data transfer aren't included.
 - Capacities, latencies and prices are typical figures. For answers about a real system, enter your own measurements.
 - Caches and CDNs answer their hit rate and forward the misses. Request types marked as writes always pass through to what is behind them. Queues trade errors for delay.
 - Synchronous throughput estimates how many requests offered in a tick complete along their required paths. Fan-out estimates assume independent dependency outcomes.
