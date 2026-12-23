@@ -12,7 +12,7 @@ const pct = (n: number) => `${(n * 100).toFixed(n < 0.1 ? 1 : 0)}%`
 const usd = (n: number) => `$${Math.round(n).toLocaleString()}`
 
 // checkSlo compares a load test's worst moments with the targets. cost is the
-// monthly cost at the replica counts the test peaked at.
+// monthly cost the test points to.
 export function checkSlo(report: Report, slo: Slo, cost: number): SloCheck[] {
   const checks: SloCheck[] = []
   if (slo.p99Ms !== undefined) checks.push({ label: 'p99 latency', target: `under ${ms(slo.p99Ms)}`, actual: ms(report.peakP99Ms), pass: report.peakP99Ms <= slo.p99Ms })

@@ -95,7 +95,7 @@ export function Readouts(props: {
         <span className="meter__value">{(err * 100).toFixed(err > 0 && err < 0.1 ? 1 : 0)}<small>%</small></span>
         <Spark values={history.map((h) => h.errorRate)} cls="spark--over" max={0.05} />
       </div>
-      <div className={`meter${slo.costPerMonth !== undefined && props.cost > slo.costPerMonth ? ' meter--over' : ''}`} title="Rough list prices per replica, for comparing designs. Not a quote.">
+      <div className={`meter${slo.costPerMonth !== undefined && props.cost > slo.costPerMonth ? ' meter--over' : ''}`} title="List prices for the traffic and replicas shown now, kept up all month. For comparing designs. Not a quote.">
         <span className="meter__label">Est. cost</span>
         <span className="meter__value">${fmt(props.cost)}<small> /mo</small></span>
       </div>

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Edge } from '@xyflow/react'
 import { latencyOf, wholeNumbers, type SysNode } from './design'
+import { listPrice, nodeCost } from './cost'
 import { providerOf, serviceById } from './services'
 import type { Catalog, NodeParams, NodeState, TimeSpent } from './sim'
 import { fmt, Glyph, ms } from './SysNode'
@@ -152,6 +153,7 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
           })}
         </fieldset>
       ))}
+      {d.kind !== 'client' && <PriceFields key={node.id} node={d} onChange={onChange} />}
       {live && d.kind !== 'client' && (
         <dl className="inspector__live">
           <dt>Arriving</dt><dd>{fmt(live.in)} req/s</dd>
@@ -161,6 +163,7 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
           {live.othersUtil !== undefined && <><dt>Busiest shard</dt><dd>{Math.round(live.util * 100)}%</dd><dt>Other shards</dt><dd>{Math.round(live.othersUtil * 100)}% each</dd></>}
           <dt>Latency here</dt><dd>{Math.round(live.latencyMs)} ms</dd>
           {spent && <><dt>Part of a response</dt><dd>{ms(spent.ms)} · {shareText(spent.share)}</dd></>}
+          <dt>Cost now</dt><dd>${fmt(nodeCost(d, { rps: live.in, replicas: live.replicas }))} /mo</dd>
           <dt>Replicas now</dt><dd>{live.replicas}</dd>
           {!!live.retried && live.retried > 0.5 && <><dt>Retries</dt><dd>{fmt(live.retried)} req/s</dd></>}
           {live.hitRate !== undefined && <><dt>Hit rate now</dt><dd>{Math.round(live.hitRate * 100)}%</dd></>}
@@ -169,6 +172,26 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
       )}
       <button className="btn btn--quiet" onClick={onDelete}>Remove {d.label}</button>
     </div>
+  )
+}
+
+// PriceFields shows the list price and lets people enter what they pay instead.
+function PriceFields({ node, onChange }: { node: NodeParams; onChange: (patch: Partial<NodeParams>) => void }) {
+  const list = listPrice(node)
+  const field = (key: 'pricePerMonth' | 'pricePerMillion', label: string, usual = 0) => (
+    <label className="field">
+      <span className="field__label">{label}</span>
+      <input type="number" min={0} max={1e6} step="any" placeholder={`${Number(usual.toPrecision(3))}`} value={node[key] ?? ''}
+        onChange={(e) => onChange({ [key]: e.target.value === '' ? undefined : Math.min(1e6, Math.max(0, Number(e.target.value) || 0)) })} />
+    </label>
+  )
+  return (
+    <fieldset className="inspector__group">
+      <legend className="field__label">Price in USD</legend>
+      {field('pricePerMonth', 'Each replica, per month', list.month)}
+      {field('pricePerMillion', 'Per million requests', list.million)}
+      <span className="field__hint">List price: {list.basis}. Enter your own to replace it. Storage and data transfer aren't included.</span>
+    </fieldset>
   )
 }
 

@@ -966,3 +966,18 @@ func TestHotShard(t *testing.T) {
 		t.Errorf("servers have no shards, got %+v", st.Nodes["app"])
 	}
 }
+
+func TestReportAveragesUsage(t *testing.T) {
+	g := monolith(100, 1)
+	g.Nodes[1].MaxReplicas, g.Nodes[1].ScaleDelayS = 4, 1
+	r, err := Run(g, Profile{Type: "custom", DurationS: 100, Points: [][2]float64{{0, 100}, {50, 100}, {50.1, 900}, {100, 900}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(r.MeanIn["app"]-500) > 5 || math.Abs(r.MeanIn["u"]-500) > 5 {
+		t.Errorf("100 req/s for half the test and 900 for the other half is 500 on average, got %v", r.MeanIn)
+	}
+	if got := r.MeanReplicas["app"]; r.PeakReplicas["app"] != 4 || got < 2.2 || got > 2.6 {
+		t.Errorf("one replica for half the test and four for most of the rest, got %v on average", got)
+	}
+}
