@@ -25,6 +25,7 @@ export type NodeParams = {
   breakerCooldownS?: number
   warmupS?: number
   readReplicas?: number
+  maxConcurrent?: number // server: requests one replica holds at once
   service?: string // cloud service this stands for, e.g. "aws.sqs"
   width?: number // group boxes only
   height?: number
@@ -44,7 +45,7 @@ export type RequestType = {
 export type Graph = { nodes: GraphNode[]; edges: GraphEdge[]; requestTypes?: RequestType[] }
 
 export type NodeState = { in: number; out: number; util: number; backlog: number; dropped: number; latencyMs: number; replicas: number; retried?: number
-  breakerOpen?: boolean; hitRate?: number; degraded?: number }
+  inProgress?: number; limitRps?: number; atLimit?: boolean; breakerOpen?: boolean; hitRate?: number; degraded?: number }
 export type RequestMetrics = { rps: number; throughput: number; errorRate: number; latencyMs: number; p95Ms: number; p99Ms: number }
 export type RequestStats = RequestMetrics & { synchronous?: RequestMetrics; queueable?: RequestMetrics }
 export type SimState = {
@@ -132,6 +133,7 @@ export type Report = {
   peakLatencyMs: number
   peakP99Ms: number
   peakReplicas?: Record<string, number>
+  atLimit?: string[] // servers that held as many requests at once as they can
   finalLatencyMs: number
   finalThroughput: number
   requestTypes?: RequestReport[]
