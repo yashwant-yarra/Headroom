@@ -16,11 +16,11 @@ Choose **System Design** from the home page to open the simulator. The home page
 - **Model the network and the data tier.** Put latency on a connection, or on every connection leaving a group box to make it a region. Give a database read replicas and mark which request types write.
 - **Run a load test.** Ramp, spike or hold traffic for up to 10 minutes on the server, optionally taking one component down partway through. The report shows where the design tops out, which component maxes out first, when requests start failing, p99 latency, and how far autoscaling went.
 - **Set targets and compare.** Give the design targets for p99, failures and monthly cost, and each load test shows pass or fail. Pin a result as a baseline, change the design, and run again to see the difference on the same chart.
-- **Take a challenge.** Pick one from the examples menu, such as scaling the monolith to 2,000 req/s under $1,500 a month, and pass its load test.
+- **Take a challenge.** Pick one from the examples menu, such as scaling the monolith to 2,000 req/s under $1,500 a month, and pass its load test. Users have to reach a database, and components keep their standard capacity, latency and hit rate.
 - **Read the cost.** A rough monthly cost, from list prices per replica, sits next to latency (average and p99) and failure rate.
 - **Ask Claude or ChatGPT on your own plan.** Add Headroom as a connector once, then press Ask Claude or Ask ChatGPT. The assistant load-tests your design, tries a fix, and sends back a link that opens the fixed design.
 - **Or ask here with your own Anthropic API key.** Claude reads the design and the load-test report, names the bottleneck, and proposes concrete changes. Apply one and the test re-runs so you can see if it worked.
-- **Share it.** A design fits in a link, or export it as a JSON file and import it later. Your work also autosaves in the browser. Undo with Ctrl+Z, redo with Ctrl+Shift+Z or Ctrl+Y, and duplicate the selected component with Ctrl+D.
+- **Share it.** A design fits in a link, or export it as a JSON file and import it later. Your work also autosaves in the browser. Opening someone's link leaves that work alone: edits to a shared design are kept in the link itself, and **Open my draft** returns to yours. Undo with Ctrl+Z, redo with Ctrl+Shift+Z or Ctrl+Y, and duplicate the selected component with Ctrl+D.
 
 ## How it works
 
