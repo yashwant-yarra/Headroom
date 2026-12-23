@@ -189,7 +189,10 @@ func (p Profile) after(t float64) int {
 }
 
 // Run drives the graph through a traffic profile and summarizes what broke.
-func Run(g Graph, p Profile) (Report, error) {
+func Run(g Graph, p Profile) (Report, error) { return run(g, p, nil) }
+
+// run is Run for callers that look at every step. The test ends early once look returns false.
+func run(g Graph, p Profile, look func(*Sim, State) bool) (Report, error) {
 	if err := p.Validate(); err != nil {
 		return Report{}, err
 	}
@@ -237,6 +240,9 @@ func Run(g Graph, p Profile) (Report, error) {
 			}
 		}
 		st = s.Step(dt)
+		if look != nil && !look(s, st) {
+			break
+		}
 		for _, n := range g.Nodes {
 			u := st.Nodes[n.ID].Util
 			r.MeanIn[n.ID] += st.Nodes[n.ID].In * dt / p.DurationS
