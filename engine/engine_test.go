@@ -905,3 +905,20 @@ func TestTimeSpentNamesTheCause(t *testing.T) {
 		t.Errorf("want most of %v ms spent waiting for the app, got %+v", r.PeakLatencyMs, app)
 	}
 }
+
+func TestWritesPassThroughCaches(t *testing.T) {
+	g := Graph{
+		Nodes:        []Node{node("u", Client, func(n *Node) { n.RPS = 100 }), node("cdn", CDN, func(n *Node) { n.HitRate = 0.9 }), node("app", Server, nil), node("c", Cache, func(n *Node) { n.HitRate = 0.8 }), node("db", Database, nil)},
+		Edges:        []Edge{{From: "u", To: "cdn"}, {From: "cdn", To: "app"}, {From: "app", To: "c"}, {From: "c", To: "db"}},
+		RequestTypes: []RequestType{{ID: "read", Weight: 80}, {ID: "write", Weight: 20, Writes: true}},
+	}
+	st := steady(t, g, 100)
+	for id, want := range map[string]float64{"app": 80*0.1 + 20, "c": 80*0.1 + 20, "db": 80*0.1*0.2 + 20} {
+		if got := st.Nodes[id].In; math.Abs(got-want) > 0.01 {
+			t.Errorf("%s: want %v req/s, got %v", id, want, got)
+		}
+	}
+	if read, write := st.Requests["read"].LatencyMs, st.Requests["write"].LatencyMs; write < 2*read {
+		t.Errorf("writes wait for the database every time: %v ms against %v ms for reads", write, read)
+	}
+}
