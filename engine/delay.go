@@ -160,21 +160,40 @@ func (q queue) settle(load, offered, backlog, dt float64) float64 {
 	if offered < 1 && math.Abs(q.waiting(offered)-line) < 1e-3 {
 		return offered
 	}
+	// Newton's method on 1/(1-load), which the line is nearly proportional to when busy. It
+	// stops once the error is small next to the move: moves can be tiny, and errors add up.
+	from := 1 / (1 - load)
 	lo, hi := min(load, offered), max(load, offered)
-	for range 30 {
-		if hi-lo < 1e-3*(1-hi) { // within 0.1% of the wait
+	lo, hi = 1/(1-lo), 1/(1-hi)
+	at := from
+	for range 40 {
+		x := 1 - 1/at
+		steep := q.vary * math.Pow(x, q.power)
+		grown := steep * at
+		total := grown + q.vary + backlog
+		free := (offered - x) * (grown + q.vary) / total // workers with nobody in line
+		over := grown - line - q.capacity*dt*free
+		if over < 0 {
+			lo = at
+		} else {
+			hi = at
+		}
+		slope := steep * (1 + q.power/max(x, 1e-9)/at)
+		slope += q.capacity * dt * ((grown+q.vary)/total/(at*at) - (offered-x)*backlog*slope/(total*total))
+		next := at - over/slope
+		if !(next > lo && next < hi) { // also when hi is infinite or slope is 0
+			next = 2 * at
+			if hi < math.Inf(1) {
+				next = (lo + hi) / 2
+			}
+		}
+		if math.Abs(next-at) <= 1e-4*math.Abs(next-from) || next == at {
+			at = next
 			break
 		}
-		mid := (lo + hi) / 2
-		grown := q.waiting(mid)
-		idle := (offered - mid) * (grown + q.vary) / (grown + q.vary + backlog)
-		if grown-line < q.capacity*dt*idle {
-			lo = mid
-		} else {
-			hi = mid
-		}
+		at = next
 	}
-	return (lo + hi) / 2
+	return 1 - 1/at
 }
 
 // wait is the time in line at a load. A full buffer turns requests away, so nobody in

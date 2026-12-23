@@ -250,6 +250,30 @@ func TestRampLatencyMatchesReplay(t *testing.T) {
 	}
 }
 
+func TestLongOverloadMatchesReplay(t *testing.T) {
+	const seconds = 1200
+	g := accuracyDesigns()["one server"]
+	g.Nodes[1].MaxBacklog = 40_000
+	rps := 1.07 * fullLoad(t, g)
+	r := rand.New(rand.NewPCG(1, 2))
+	all := replay(g, steadyStarts(rps, int(rps*seconds), r), r)
+	mean, _, p99 := measured(all[len(all)-2000:])
+	s, _ := New(g)
+	s.SetTotalRPS(rps)
+	var st State
+	for range int(seconds / tick) {
+		st = s.Step(tick)
+	}
+	near(t, "mean", st.LatencyMs, mean, 0.1)
+	near(t, "p99", st.P99Ms, p99, 0.1)
+	// The line is gone once the server has caught up: 24,000 requests at 100 spare req/s.
+	s.SetTotalRPS(rps * 2 / 3 / 1.07)
+	for range int(300 / tick) {
+		st = s.Step(tick)
+	}
+	near(t, "mean after catching up", st.LatencyMs, steady(t, g, rps*2/3/1.07).LatencyMs, 0.01)
+}
+
 func TestTimeoutsMatchReplay(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	g := accuracyDesigns()["app and database"]
