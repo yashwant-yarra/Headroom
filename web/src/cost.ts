@@ -13,13 +13,18 @@ export function listPrice(n: NodeParams): Price {
   return known ?? { month: typicalMonth[n.kind], basis: 'typical for its kind' }
 }
 
-// nodeCost is what a component costs each month if it carries on like this. Every shard has its
-// own replicas, and read replicas cost the same as the others.
-export function nodeCost(n: NodeParams, { rps = 0, replicas = Math.max(n.replicas ?? 1, 1) }: Usage = {}): number {
+// priceOf is what a component costs: its own price, or else the list price.
+export function priceOf(n: NodeParams): { month: number; million: number } {
   const list = listPrice(n)
+  return { month: n.pricePerMonth ?? list.month ?? 0, million: n.pricePerMillion ?? list.million ?? 0 }
+}
+
+// nodeCost is what a component costs each month if it carries on like this. Every shard has its
+// own replicas, and read replicas cost the same as the others. engine/cheapest.go counts the same way.
+export function nodeCost(n: NodeParams, { rps = 0, replicas = Math.max(n.replicas ?? 1, 1) }: Usage = {}): number {
+  const price = priceOf(n)
   const shards = n.kind === 'database' ? Math.max(n.shards ?? 1, 1) : 1
-  return (n.pricePerMonth ?? list.month ?? 0) * (replicas + (n.readReplicas ?? 0)) * shards +
-    ((n.pricePerMillion ?? list.million ?? 0) / 1e6) * rps * SECONDS
+  return price.month * (replicas + (n.readReplicas ?? 0)) * shards + (price.million / 1e6) * rps * SECONDS
 }
 
 export const monthlyCost = (nodes: GraphNode[], usageOf: (id: string) => Usage | undefined = () => undefined): number =>

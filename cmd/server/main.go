@@ -57,6 +57,7 @@ func (s *server) routes(staticDir string) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/loadtest", s.handleLoadTest)
 	mux.HandleFunc("POST /api/fit", s.handleFit)
+	mux.HandleFunc("POST /api/cheapest", s.handleCheapest)
 	mux.HandleFunc("POST /api/analyze", s.handleAnalyze)
 	mux.HandleFunc("GET /api/account-config", s.handleAccountConfig)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -124,6 +125,29 @@ func (s *server) handleFit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, fit)
+}
+
+// handleCheapest finds the cheapest of several designs, and sizes for its components, that
+// achieves the goals under a load test.
+func (s *server) handleCheapest(w http.ResponseWriter, r *http.Request) {
+	if !s.loadtests.allow(clientIP(r)) {
+		writeErr(w, http.StatusTooManyRequests, "Too many requests at once. Wait a few seconds and try again.")
+		return
+	}
+	var req struct {
+		Options []engine.Option `json:"options"`
+		Profile engine.Profile  `json:"profile"`
+		Goals   engine.Goals    `json:"goals"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	plan, err := engine.Cheapest(req.Options, req.Profile, req.Goals)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, plan)
 }
 
 func (s *server) handleAnalyze(w http.ResponseWriter, r *http.Request) {

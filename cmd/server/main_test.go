@@ -172,3 +172,20 @@ func TestFitMeasurements(t *testing.T) {
 		t.Fatalf("got %d %v", code, out)
 	}
 }
+
+func TestCheapest(t *testing.T) {
+	ts := testServer(new(string))
+	body := func(p99 string) string {
+		return `{"options":[{"graph":` + graph + `,"prices":{"app":{"month":70,"million":0}}}],"profile":{"type":"ramp","startRps":0,"peakRps":1000,"durationS":30},"goals":{"p99Ms":` + p99 + `,"spare":0.2}}`
+	}
+	code, out := post(t, ts, "/api/cheapest", body("500"), nil)
+	if code != 200 || out["met"] != true || len(out["settings"].([]any)) != 1 {
+		t.Fatalf("got %d %v", code, out)
+	}
+	if n := out["settings"].([]any)[0].(map[string]any)["value"].(float64); n < 4 || n > 5 {
+		t.Errorf("1,200 req/s need 4 or 5 servers, got %v", n)
+	}
+	if code, out := post(t, ts, "/api/cheapest", body("-1"), nil); code != 400 || out["error"] == "" {
+		t.Fatalf("got %d %v", code, out)
+	}
+}

@@ -20,6 +20,8 @@ import { monthlyCost, testedUsage } from './cost'
 import { useSnapshotHistory } from './history'
 import { challenges, isChallengeRun, markPassed, passedChallenges, type Challenge } from './challenges'
 import { challengeIssue } from './challengeRules'
+import { CheapestPanel } from './CheapestPanel'
+import type { Layout } from './cheapest'
 import { FitPanel } from './FitPanel'
 import { LoadTestPanel, type Baseline } from './LoadTestPanel'
 import { checkSlo, hasSlo, type Slo } from './slo'
@@ -442,6 +444,15 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
     return true
   }
 
+  const applyLayout = (next: Layout, profile: Profile) => {
+    setNodes(next.nodes)
+    setEdges(next.edges)
+    setRequestTypes(next.requestTypes)
+    setHighlight(null)
+    flash('Cheapest design applied')
+    void runLoadTest(profile, toGraph(next.nodes, next.edges, next.requestTypes))
+  }
+
   const selected = nodes.find((n) => n.selected)
   const patchSelected = (patch: Partial<NodeParams>) =>
     setNodes((ns) => ns.map((n) => (n.id === selected?.id ? { ...n, data: { ...n.data, ...patch } } : n)))
@@ -662,7 +673,11 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
             labelOf={labelOf}
             onHighlight={setHighlight}
             components={graph.nodes.filter((n) => n.kind !== 'client').map((n) => n.id)}
-          />
+          >
+            {(profile) => hasComponents && !challenge && (
+              <CheapestPanel layout={{ nodes, edges, requestTypes }} layoutKey={graphKey} catalog={catalog} profile={profile} slo={slo} labelOf={labelOf} onUse={applyLayout} />
+            )}
+          </LoadTestPanel>
           {hasComponents && <FitPanel graph={graph} labelOf={labelOf} onApply={applyFix}
             busiest={live ? Object.entries(live.nodes).sort((a, b) => b[1].util - a[1].util)[0]?.[0] : undefined} />}
         </div>

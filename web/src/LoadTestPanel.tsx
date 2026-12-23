@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { OutageFields } from './OutageFields'
 import { outageText } from './outages'
 import type { Outage, Profile, Report, RequestReport, RequestSummary } from './sim'
@@ -10,7 +10,7 @@ import { TrafficFields } from './TrafficFields'
 
 export type Baseline = { report: Report; cost: number }
 
-export function LoadTestPanel({ rps, canRun, report, running, error, onRun, labelOf, onHighlight, components, initialProfile, slo, onSlo, checks, cost, baseline, onPin, onUnpin }: {
+export function LoadTestPanel({ rps, canRun, report, running, error, onRun, labelOf, onHighlight, components, initialProfile, slo, onSlo, checks, cost, baseline, onPin, onUnpin, children }: {
   rps: number
   initialProfile?: Profile // a challenge's test; remount with a new key to change it
   slo: Slo
@@ -28,6 +28,7 @@ export function LoadTestPanel({ rps, canRun, report, running, error, onRun, labe
   onRun: (p: Profile) => void
   labelOf: (id: string) => string
   onHighlight: (id: string) => void
+  children?: (profile: Profile | null) => ReactNode // gets the load test, or null while it can't run
 }) {
   const [profile, setProfile] = useState<Omit<Profile, 'peakRps' | 'outages'> & { peakRps?: number }>(() => {
     const { outages: _, ...rest } = initialProfile ?? { type: 'ramp', startRps: 0, durationS: 60 }
@@ -45,10 +46,8 @@ export function LoadTestPanel({ rps, canRun, report, running, error, onRun, labe
       }} />
   )
   const ready = outages.every((o) => o.atS < profile.durationS) && (profile.type !== 'custom' || !!profile.points)
-  const run = () => {
-    const { points, ...rest } = profile
-    onRun({ ...rest, peakRps, ...(profile.type === 'custom' ? { points } : {}), ...(outages.length ? { outages } : {}) })
-  }
+  const { points, ...rest } = profile
+  const test: Profile = { ...rest, peakRps, ...(profile.type === 'custom' ? { points } : {}), ...(outages.length ? { outages } : {}) }
 
   return (
     <div className="loadtest">
@@ -62,11 +61,12 @@ export function LoadTestPanel({ rps, canRun, report, running, error, onRun, labe
         </div>
       </fieldset>
       <OutageFields outages={outages} onChange={setOutages} components={components} labelOf={labelOf} durationS={profile.durationS} />
-      <button className="btn btn--primary" onClick={run} disabled={running || !canRun || !ready}>
+      <button className="btn btn--primary" onClick={() => onRun(test)} disabled={running || !canRun || !ready}>
         {running ? 'Running load test…' : 'Run load test'}
       </button>
       {error && <p className="error" role="alert">{error}</p>}
       {report && <Result report={report} labelOf={labelOf} onHighlight={onHighlight} checks={checks} cost={cost} baseline={baseline} onPin={onPin} onUnpin={onUnpin} />}
+      {children?.(canRun && ready ? test : null)}
     </div>
   )
 }
