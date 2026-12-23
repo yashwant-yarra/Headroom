@@ -981,3 +981,27 @@ func TestReportAveragesUsage(t *testing.T) {
 		t.Errorf("one replica for half the test and four for most of the rest, got %v on average", got)
 	}
 }
+
+func TestReportShowsWorkLostAfterQueues(t *testing.T) {
+	g := Graph{
+		Nodes:        []Node{node("u", Client, nil), node("q", Queue, func(n *Node) { n.Capacity = 600 }), node("w", Server, nil)}, // workers take 300 req/s
+		Edges:        []Edge{{From: "u", To: "q"}, {From: "q", To: "w"}},
+		RequestTypes: []RequestType{{ID: "o", Label: "Order", Weight: 1, QueueableShare: 1}},
+	}
+	r, err := Run(g, Profile{Type: "soak", PeakRPS: 600, DurationS: 120})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.MaxErrorRate != 0 || math.Abs(r.LostQueued-0.5) > 0.03 {
+		t.Errorf("users see no failures, but half of the orders are lost: got %.2f and %.2f", r.MaxErrorRate, r.LostQueued)
+	}
+	g.Nodes[1].Capacity = 200
+	if r, _ = Run(g, Profile{Type: "soak", PeakRPS: 600, DurationS: 60}); r.LostQueued != 0 || math.Abs(r.LeftInQueues-24000) > 500 {
+		t.Errorf("400 orders a second stay behind for a minute: got %.0f, and lost %.2f", r.LeftInQueues, r.LostQueued)
+	}
+	g.RequestTypes = nil // users wait for the workers, so they see these failures
+	g.Nodes[1].Capacity = 600
+	if r, _ = Run(g, Profile{Type: "soak", PeakRPS: 600, DurationS: 60}); r.LostQueued != 0 || r.MaxErrorRate < 0.4 {
+		t.Errorf("want visible failures only, got %.2f and %.2f", r.MaxErrorRate, r.LostQueued)
+	}
+}

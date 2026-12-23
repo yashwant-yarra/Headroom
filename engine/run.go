@@ -107,6 +107,8 @@ type Report struct {
 	MeanIn          map[string]float64 `json:"meanIn,omitempty"`       // average requests per second that reached each component
 	MeanReplicas    map[string]float64 `json:"meanReplicas,omitempty"` // autoscaled components only
 	AtLimit         []string           `json:"atLimit,omitempty"`      // servers that held as many requests at once as they can
+	LostQueued      float64            `json:"lostQueued,omitempty"`   // share of queued work that failed later, after users had their answer; the error rates leave it out
+	LeftInQueues    float64            `json:"leftInQueues,omitempty"` // requests still waiting in queues and topics at the end
 	FinalLatencyMs  float64            `json:"finalLatencyMs"`
 	FinalThroughput float64            `json:"finalThroughput"`
 	RequestTypes    []RequestReport    `json:"requestTypes,omitempty"`
@@ -224,6 +226,7 @@ func run(g Graph, p Profile, look func(*Sim, State) bool) (Report, error) {
 	clock := pace{p: p}
 	every := max(1, p.DurationS/shortTest) // seconds between samples
 	var worst Sample                       // of a long test, since the last sample
+	var queued, lost float64
 	lastTarget := p.target(0)
 	for t := 0.0; t < p.DurationS; {
 		before := t
@@ -264,6 +267,8 @@ func run(g Graph, p Profile, look func(*Sim, State) bool) (Report, error) {
 		if r.BreakingAtS == 0 && st.ErrorRate > breakingError {
 			r.BreakingRPS, r.BreakingAtS = st.ClientRPS, t
 		}
+		passed, failed := s.afterQueues()
+		queued, lost = queued+passed*dt, lost+failed*dt
 		r.MaxErrorRate = math.Max(r.MaxErrorRate, st.ErrorRate)
 		if st.LatencyMs > r.PeakLatencyMs {
 			r.PeakLatencyMs = st.LatencyMs
@@ -296,5 +301,13 @@ func run(g Graph, p Profile, look func(*Sim, State) bool) (Report, error) {
 		lastTarget = target
 	}
 	r.FinalLatencyMs, r.FinalThroughput = st.LatencyMs, st.Throughput
+	if lost > 1e-9*queued {
+		r.LostQueued = lost / queued
+	}
+	for _, n := range g.Nodes {
+		if left := st.Nodes[n.ID].Backlog; isBroker(n.Kind) && left >= 1 {
+			r.LeftInQueues += left
+		}
+	}
 	return r, nil
 }

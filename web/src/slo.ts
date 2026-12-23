@@ -16,7 +16,13 @@ const usd = (n: number) => `$${Math.round(n).toLocaleString()}`
 export function checkSlo(report: Report, slo: Slo, cost: number): SloCheck[] {
   const checks: SloCheck[] = []
   if (slo.p99Ms !== undefined) checks.push({ label: 'p99 latency', target: `under ${ms(slo.p99Ms)}`, actual: ms(report.peakP99Ms), pass: report.peakP99Ms <= slo.p99Ms })
-  if (slo.errorRate !== undefined) checks.push({ label: 'Failure rate', target: `under ${pct(slo.errorRate)}`, actual: pct(report.maxErrorRate), pass: report.maxErrorRate <= slo.errorRate })
+  if (slo.errorRate !== undefined) {
+    const lost = report.lostQueued ?? 0 // work that failed behind a queue, out of sight of users
+    checks.push({
+      label: 'Failure rate', target: `under ${pct(slo.errorRate)}`, pass: Math.max(report.maxErrorRate, lost) <= slo.errorRate,
+      actual: lost > report.maxErrorRate ? `${pct(lost)} of queued work` : pct(report.maxErrorRate),
+    })
+  }
   if (slo.costPerMonth !== undefined) checks.push({ label: 'Cost', target: `under ${usd(slo.costPerMonth)}/mo`, actual: `${usd(cost)}/mo`, pass: cost <= slo.costPerMonth })
   return checks
 }
