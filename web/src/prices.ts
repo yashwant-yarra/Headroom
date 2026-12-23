@@ -1,5 +1,6 @@
 // List prices of cloud services, on demand and without free tiers or discounts, from the
-// providers' own price lists in December 2026: us-east-1 for AWS and us-central1 for Google Cloud.
+// providers' own price lists in December 2026: us-east-1 for AWS, us-central1 for Google Cloud
+// and East US for Azure.
 // Storage, data transfer out and support plans are not included.
 //
 // Where a price depends on how a service is used, these assume 5 KB per request, 4 reads to 1
@@ -102,4 +103,40 @@ export const prices: Record<string, Price> = {
   'gcp.vertex-ai-search': { million: 1500, basis: 'Standard edition queries' },
   'gcp.gemini': { million: 1e6 * (0.0015 + 0.3 * 0.0075), basis: 'Gemini 3.8 Flash, 1,000 tokens in and 300 out' },
   'gcp.translation': { million: 1e6 * 100 * 0.00002, basis: '100 characters per request' },
+
+  'azure.front-door': { month: 35, million: 0.9, basis: 'Standard tier base fee and requests from North America' },
+  'azure.application-gateway': { month: hourly(0.2), million: 0.008 * GB_PER_MILLION, basis: 'Standard v2 hours and capacity units at 5 KB per request' },
+  'azure.load-balancer': { month: hourly(0.025), million: 0.005 * GB_PER_MILLION, basis: 'Standard rules and data at 5 KB per request' },
+  'azure.traffic-manager': { million: 0.54, basis: 'DNS queries' },
+  'azure.dns': { million: 0.4, basis: 'public queries' },
+  'azure.waf': { month: 5 + 1, million: 0.6, basis: 'one Front Door policy with one custom rule, and its requests' },
+  'azure.api-management': { million: 3.5, basis: 'Consumption tier calls' },
+  'azure.vm': { month: hourly(0.096), basis: 'D2s v5' },
+  'azure.vmss': { month: hourly(0.096), basis: 'D2s v5' },
+  'azure.aks': { month: hourly(0.096), basis: 'D2s v5 nodes, without the $73 a month per Standard tier cluster' },
+  'azure.app-service': { month: hourly(0.155), basis: 'P1v3 on Linux' },
+  'azure.functions': { million: 0.2 + 1e6 * 0.05 * 0.5 * 0.000016, basis: 'Consumption plan, requests of 50 ms at 512 MB' },
+  'azure.container-apps': { month: hourly(3600 * (2 * 0.000024 + 4 * 0.000003)), million: 0.4, basis: '2 vCPUs and 4 GiB, always active, and requests' },
+  'azure.container-instances': { month: hourly(2 * 0.0405 + 4 * 0.00445), basis: '2 vCPUs and 4 GB' },
+  'azure.logic-apps': { million: 1e6 * 5 * 0.000025, basis: 'Consumption plan, 5 built-in actions each' },
+  'azure.ml-endpoint': { month: hourly(0.192), basis: 'D4as v4' },
+  'azure.redis': { month: hourly(0.18), basis: 'Basic C3, one node with 6 GB' },
+  'azure.managed-redis': { month: hourly(0.156), basis: 'Balanced B5, one node with 6 GB' },
+  'azure.sql-database': { month: hourly(2 * (0.152217 + 0.099966)), basis: 'General Purpose, 2 vCores with the SQL licence' },
+  'azure.postgres': { month: hourly(0.178), basis: 'Flexible Server, D2ds v5 in one zone' },
+  'azure.mysql': { month: hourly(2 * 0.0855), basis: 'Flexible Server, D2ds v5 in one zone' },
+  'azure.cosmos-db': { million: mix(0.25, 5 * 0.25), basis: 'serverless, 1 KB items at 1 unit a read and 5 a write, 4 reads to 1 write' },
+  'azure.table-storage': { million: 0.036, basis: 'operations, locally redundant' },
+  'azure.synapse': { month: hourly(1.51), basis: 'dedicated SQL pool, DW100c' },
+  'azure.data-explorer': { month: hourly(0.131 + 2 * 0.11), basis: 'E2ads v5 with the service markup' },
+  'azure.service-bus-queue': { month: 10, million: 2 * 0.8, basis: 'Standard tier, messages sent and received once' },
+  'azure.service-bus-topic': { month: 10, million: 2 * 0.8, basis: 'Standard tier, messages sent and received once' },
+  'azure.storage-queues': { million: 3 * 0.4, basis: 'locally redundant, 3 operations per message' },
+  'azure.event-hubs': { month: hourly(0.03), million: 0.028, basis: 'Standard tier, one throughput unit' },
+  'azure.event-grid': { million: 2 * 0.6, basis: 'events published and delivered once' },
+  'azure.blob-storage': { million: mix(0.4, 5), basis: 'hot tier operations, locally redundant, 4 reads to 1 write' },
+  'azure.files': { month: hourly(1024 * 0.000137), basis: '1 TiB on SSD, with the included 3,000 IOPS' },
+  'azure.ai-search': { month: hourly(0.336), basis: 'Standard S1 unit' },
+  'azure.openai': { million: 1e6 * (0.00075 + 0.3 * 0.0045), basis: 'GPT-5.4 mini, 1,000 tokens in and 300 out' },
+  'azure.communication-email': { million: 1e6 * 0.00025, basis: 'emails sent' },
 }
