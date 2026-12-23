@@ -528,3 +528,28 @@ func (s *Sim) measurePath(i, j int) {
 		}
 	}
 }
+
+// afterQueues is how much queueable work queues and topics pass on, in requests per second, and
+// how much of it then fails. Users don't see that: they had their answer once it was queued.
+func (s *Sim) afterQueues() (passed, failed float64) {
+	for i, n := range s.g.Nodes {
+		if !isBroker(n.Kind) {
+			continue
+		}
+		for j, lane := range s.lanes {
+			outs := s.liveOuts(i, lane.routes[i])
+			if !lane.queueable || len(outs) == 0 {
+				continue
+			}
+			forward := s.flows[i][j].served
+			if splits(n.Kind) {
+				forward /= float64(len(outs))
+			}
+			for _, ei := range outs {
+				passed += forward
+				failed += forward * (1 - s.flows[s.edgeTo[ei]][j].undropped)
+			}
+		}
+	}
+	return passed, failed
+}

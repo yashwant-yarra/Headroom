@@ -152,6 +152,8 @@ export type Report = {
   meanReplicas?: Record<string, number>
   meanIn?: Record<string, number>
   atLimit?: string[] // servers that held as many requests at once as they can
+  lostQueued?: number // share of queued work that failed later, after users had their answer
+  leftInQueues?: number // requests still waiting at the end
   finalLatencyMs: number
   finalThroughput: number
   requestTypes?: RequestReport[]

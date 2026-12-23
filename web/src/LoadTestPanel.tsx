@@ -104,6 +104,8 @@ function Result({ report, labelOf, onHighlight, checks, cost, baseline, onPin, o
         )}
         Worst latency {ms(report.peakLatencyMs)} (p99 {ms(report.peakP99Ms)}), worst failure rate {Math.round(report.maxErrorRate * 100)}%.
         {!!report.atLimit?.length && ` ${report.atLimit.map(labelOf).join(' and ')} reached the limit on requests at once. Look for a slow component downstream.`}
+        {!!report.lostQueued && ` ${percent.format(report.lostQueued)} of queued work failed after the queue accepted it, so users didn't see that.`}
+        {!!report.leftInQueues && ` ${Math.round(report.leftInQueues).toLocaleString('en-US')} request${Math.round(report.leftInQueues) === 1 ? ' was' : 's were'} still waiting in queues at the end.`}
       </p>
       {!!report.profile.outages?.length && (
         <ul className="result__outages" aria-label="What went wrong in this test">

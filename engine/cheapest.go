@@ -52,9 +52,9 @@ const (
 // drain rate and buffer of queues. It leaves alone what adding money doesn't change: the
 // capacity of one replica, base latencies, timeouts, and services someone else runs.
 //
-// Two rules keep it from saving money by losing work out of sight of users: work behind a queue
-// counts as failed if it is dropped, and queues have to catch up by the end of the test, unless
-// the design already achieves the goals without that.
+// Two rules keep it from saving money by losing work out of sight of users: work that fails after
+// a queue accepted it counts as failed, and queues have to catch up by the end of the test,
+// unless the design already achieves the goals without that.
 func Cheapest(options []Option, p Profile, goals Goals) (Plan, error) {
 	if len(options) == 0 || len(options) > maxOptions {
 		return Plan{}, fmt.Errorf("send 1..%d designs", maxOptions)
@@ -97,9 +97,7 @@ func Cheapest(options []Option, p Profile, goals Goals) (Plan, error) {
 				n.Capacity = 1e7
 			}
 		}
-		var lost float64
-		open[i], arrivals[i], lost = c.ample(open[i])
-		c.lost = append(c.lost, lost)
+		open[i], arrivals[i] = c.ample(open[i])
 		if c.work*fewestTries > searchWork*float64(i+1) {
 			return Plan{}, errors.New("this design and test are too large to search. Use a shorter test")
 		}
@@ -162,7 +160,6 @@ type search struct {
 	work          float64
 	tried         int
 	known         map[string]trial
-	lost          []float64 // by option: share of the work behind queues that fails whatever the size, as while a component is down
 }
 
 type candidate struct {
@@ -198,8 +195,7 @@ func (c *search) try(option int, o Option, g Graph) trial {
 	}
 	c.tried++
 	t := trial{ok: true, achieved: true, left: map[string]float64{}}
-	size, behind := weight(g), behindQueues(g)
-	allowed := max(c.failures, c.lost[option])
+	size := weight(g)
 	var last State
 	report, _ := run(g, c.p, func(_ *Sim, st State) bool {
 		c.work += size
@@ -207,14 +203,12 @@ func (c *search) try(option int, o Option, g Graph) trial {
 			t.ok, t.achieved = false, false
 			return false
 		}
-		for _, id := range behind {
-			if n := st.Nodes[id]; n.Dropped > allowed*n.In+1e-6 {
-				t.ok = false
-			}
-		}
 		last = st
 		return true
 	})
+	if report.LostQueued > c.failures {
+		t.ok, t.achieved = false, false
+	}
 	if t.achieved {
 		for _, n := range g.Nodes {
 			if isBroker(n.Kind) {
@@ -255,25 +249,6 @@ func shardsOf(n Node) float64 {
 	return float64(max(1, n.Shards))
 }
 
-// behindQueues lists the components that work gets to through a queue or topic, where users
-// don't see it fail.
-func behindQueues(g Graph) (ids []string) {
-	order, _ := topoOrder(g)
-	behind := map[string]bool{}
-	for _, i := range order {
-		from := g.Nodes[i]
-		if behind[from.ID] {
-			ids = append(ids, from.ID)
-		}
-		for _, e := range g.Edges {
-			if e.From == from.ID && (behind[from.ID] || isBroker(from.Kind)) {
-				behind[e.To] = true
-			}
-		}
-	}
-	return ids
-}
-
 // sizeable reports whether more replicas of a component can be bought. The capacity of an outside
 // service is up to whoever runs it.
 func sizeable(n Node) bool { return n.Kind != Client && n.Kind != External }
@@ -285,9 +260,8 @@ type need struct {
 	backlog           float64 // most requests waiting
 }
 
-// ample is a design with more than enough of everything. It says what reaches each component
-// then, and the share of the work behind queues that is lost even so.
-func (c *search) ample(g Graph) (Graph, []need, float64) {
+// ample is a design with more than enough of everything, and what reaches each component then.
+func (c *search) ample(g Graph) (Graph, []need) {
 	g.Nodes = slices.Clone(g.Nodes)
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
@@ -313,14 +287,9 @@ func (c *search) ample(g Graph) (Graph, []need, float64) {
 		needs[i].low = math.Inf(1)
 	}
 	c.tried++
-	size, behind, lost := weight(g), behindQueues(g), 0.0
+	size := weight(g)
 	report, _ := run(g, c.p, func(s *Sim, st State) bool {
 		c.work += size
-		for _, id := range behind {
-			if n := st.Nodes[id]; n.In > 0 {
-				lost = max(lost, n.Dropped/n.In)
-			}
-		}
 		for i, n := range g.Nodes {
 			ns, need := st.Nodes[n.ID], &needs[i]
 			load := ns.Util * float64(baseReplicas(n))
@@ -342,7 +311,7 @@ func (c *search) ample(g Graph) (Graph, []need, float64) {
 	for i, n := range g.Nodes {
 		needs[i].meanIn = report.MeanIn[n.ID]
 	}
-	return g, needs, lost
+	return g, needs
 }
 
 // sizes finds a good size for an option in each of the ways that it can handle its queues and
@@ -374,7 +343,7 @@ func (c *search) sizes(option int, o Option, arrivals []need) (found []candidate
 				n.Capacity = min(1e7, roundedUp(in.in*1.02/each))
 			}
 		}
-		_, needs, _ := c.ample(g)
+		_, needs := c.ample(g)
 		for i := range g.Nodes {
 			n := &g.Nodes[i]
 			has := n.MaxBacklog
