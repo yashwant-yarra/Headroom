@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { Edge } from '@xyflow/react'
 import { MAX_REQUEST_TYPES } from './design'
 import type { RequestMetrics, RequestStats, RequestType } from './sim'
-import { fmt, ms } from './SysNode'
+import { fmt, ms } from './format'
 
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 })
 

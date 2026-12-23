@@ -1,6 +1,6 @@
 import type { SimState } from './sim'
 import type { Slo } from './slo'
-import { fmt } from './SysNode'
+import { fmt } from './format'
 
 export type Sample = { latencyMs: number; p99Ms: number; errorRate: number; throughput: number }
 

@@ -1,6 +1,7 @@
 import { createContext, memo, useContext, type CSSProperties } from 'react'
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, Handle, useViewportStore, NodeResizer, Position, useReactFlow, type EdgeProps, type NodeProps } from '@xyflow/react'
 import type { SysNode as SysNodeT } from './design'
+import { fmt, ms } from './format'
 import { providerOf } from './services'
 import type { Kind, NodeState, SimState } from './sim'
 
@@ -9,10 +10,6 @@ export const LiveContext = createContext<{ state: SimState | null; edgeIndex: Ma
   edgeIndex: new Map(),
   highlight: null,
 })
-
-export const fmt = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(0)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n)}`)
-
-export const ms = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${Math.round(n)} ms`)
 
 export function heat(util: number): 'calm' | 'strain' | 'over' {
   return util >= 1 ? 'over' : util >= 0.7 ? 'strain' : 'calm'

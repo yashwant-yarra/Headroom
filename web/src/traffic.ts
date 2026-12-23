@@ -1,5 +1,6 @@
 // Imports name their .ts files so `node --test` can run this without a bundler.
 import { numberOf, parseRows } from './csv.ts'
+import type { Profile } from './sim'
 import { timeText } from './time.ts'
 
 export const DAY = 24 * 3600
@@ -7,6 +8,19 @@ const MAX_POINTS = 1440 // a day, minute by minute
 const MAX_RPS = 1e6
 
 export type Traffic = { points: [number, number][]; low: number; peak: number; durationS: number }
+
+// trafficText says what the traffic of a load test does, to follow the word "Traffic".
+export function trafficText({ type, startRps, peakRps, durationS }: Profile): string {
+  const [from, to] = [startRps, peakRps].map((v) => v.toLocaleString('en-US', { maximumFractionDigits: 0 }))
+  const time = timeText(durationS)
+  switch (type) {
+    case 'ramp': return `goes from ${from} to ${to} req/s over ${time}`
+    case 'spike': return `jumps from ${from} to ${to} req/s and drops back, in ${time}`
+    case 'soak': return `stays at ${to} req/s for ${time}`
+    case 'day': return `follows a day of ${time}, from ${from} req/s at its quietest to ${to} at its busiest`
+    case 'custom': return `replays a recording of ${time}, with ${from} to ${to} req/s`
+  }
+}
 
 // parseTraffic reads recorded traffic: a time and a value on each line, or only values, which are then
 // spread evenly over durationS. per is how many seconds each value counts requests for (60 for

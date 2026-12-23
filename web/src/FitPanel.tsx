@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, type Change, type Graph } from './sim'
 import { columnNames, parseMeasurements, type FitReport, type Measurement } from './measurements'
-import { fmt, ms } from './SysNode'
+import { fmt, ms } from './format'
 
 const settingNames = { capacity: 'capacity per replica', latencyMs: 'base latency', maxBacklog: 'buffer' }
 const settingText = (field: keyof typeof settingNames, v: number) => field === 'capacity' ? `${fmt(v)} req/s` : field === 'latencyMs' ? ms(v) : `${fmt(v)} requests`

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { DurationInput } from './DurationInput'
 import type { Profile } from './sim'
-import { fmt } from './SysNode'
+import { fmt } from './format'
 import { timeText } from './time'
 import { DAY, parseTraffic } from './traffic'
 

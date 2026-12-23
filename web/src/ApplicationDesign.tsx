@@ -1,9 +1,8 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from 'react'
 import {
   Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider,
-  getViewportForBounds, useEdgesState, useNodesState, useReactFlow, type NodeProps, type XYPosition,
+  useEdgesState, useNodesState, useReactFlow, type NodeProps, type XYPosition,
 } from '@xyflow/react'
-import { toPng } from 'html-to-image'
 import '@xyflow/react/dist/base.css'
 import { accountError, accountsUnconfigured, useAccountSession } from './accounts'
 import { componentGroups, isStepKind, stepAccent, stepComponent, type StepKind } from './applicationComponents'
@@ -12,6 +11,7 @@ import {
   type ApplicationFlow, type FlowStep, type Transition,
 } from './applicationFlow'
 import { checkFlow, flowMarkdown, tidyLayout } from './applicationTools'
+import { canvasImage, download, downloadText } from './canvasImage'
 import { DesignLibrary } from './DesignLibrary'
 import { useSnapshotHistory } from './history'
 import { APPLICATION_DESIGN_PATH, SYSTEM_DESIGN_PATH } from './navigation'
@@ -195,48 +195,20 @@ function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & {
     requestAnimationFrame(() => void fitView({ padding: 0.24, duration: 200 }))
   }
 
-  const download = (href: string, extension: string) => {
-    const link = document.createElement('a')
-    link.href = href
-    link.download = `${(title.trim() || 'application').replace(/[^\w-]+/g, '-').toLowerCase()}.${extension}`
-    link.click()
-  }
-
   const exportSpec = () => {
     const markdown = flowMarkdown({ title, nodes, edges, entryId }, (node) => stepComponent(node.data.kind)?.reference?.label)
-    const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown' }))
-    download(url, 'md')
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    downloadText(markdown, 'text/markdown', title || 'application', 'md')
   }
 
   const exportImage = async () => {
     const viewport = document.querySelector<HTMLElement>('.app--flow .react-flow__viewport')
     if (!viewport || !nodes.length) return
-    const bounds = getNodesBounds(nodes.map((node) => node.id)) // ids: use React Flow's measured sizes, not our copy
-    const width = Math.ceil(bounds.width + 80)
-    const height = Math.ceil(bounds.height + 80)
-    const { x, y, zoom } = getViewportForBounds(bounds, width, height, 1, 1, '40px')
-    // html-to-image drops the stylesheet colors of SVG children (edges, labels, arrowheads), so pin them inline while it runs.
-    const svgParts = [...viewport.querySelectorAll<SVGElement>('svg *')].map((el) => {
-      const { stroke, fill } = getComputedStyle(el)
-      const saved = el.getAttribute('style')
-      el.style.stroke = stroke
-      el.style.fill = fill
-      return () => saved === null ? el.removeAttribute('style') : el.setAttribute('style', saved)
-    })
     try {
-      const options = {
-        backgroundColor: getComputedStyle(document.documentElement).getPropertyValue('--blueprint').trim(),
-        width, height, pixelRatio: 2,
-        style: { width: `${width}px`, height: `${height}px`, transform: `translate(${x}px, ${y}px) scale(${zoom})` },
-      }
-      await toPng(viewport, options) // Chrome's first html-to-image render can come back blank before fonts are embedded
-      download(await toPng(viewport, options), 'png')
+      const bounds = getNodesBounds(nodes.map((node) => node.id)) // ids: use React Flow's measured sizes, not our copy
+      download(await canvasImage(viewport, bounds), title || 'application', 'png')
       setNotice('')
     } catch {
       setNotice('Could not create the image.')
-    } finally {
-      svgParts.forEach((restore) => restore())
     }
   }
 
