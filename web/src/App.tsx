@@ -632,6 +632,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
         </div>
         <div role="tabpanel" id="pane-component" aria-labelledby="tab-component" hidden={tab !== 'Component'}>
           <Inspector node={selected} edge={selectedEdge} live={selected ? live?.nodes[selected.id] : undefined} catalog={catalog}
+            time={live?.time} labelOf={labelOf} onHighlight={setHighlight}
             onChange={patchSelected} onDelete={deleteSelected} onEdgeLatency={setEdgeLatency} onGroupLatency={setGroupLatency} />
         </div>
         <section role="tabpanel" id="pane-traffic" aria-labelledby="tab-traffic" hidden={tab !== 'Traffic'}>

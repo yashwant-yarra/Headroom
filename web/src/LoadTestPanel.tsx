@@ -5,6 +5,7 @@ import type { Outage, Profile, Report, RequestReport, RequestSummary } from './s
 import type { Slo, SloCheck } from './slo'
 import { fmt, heat, ms } from './SysNode'
 import { timeText } from './time'
+import { TimeSpentChart } from './TimeSpentChart'
 import { TrafficFields } from './TrafficFields'
 
 export type Baseline = { report: Report; cost: number }
@@ -148,6 +149,13 @@ function Result({ report, labelOf, onHighlight, checks, cost, baseline, onPin, o
             ))}
           </dl>
         </>
+      )}
+      {report.slowest && (
+        <section aria-label="Where the time goes">
+          <h4 className="result__sub">Where the time goes</h4>
+          <p className="field__hint">At the slowest moment, {timeText(report.slowest.atS)} in, a response took {ms(report.slowest.latencyMs)} on average.</p>
+          <TimeSpentChart time={report.slowest} labelOf={labelOf} onPick={onHighlight} />
+        </section>
       )}
       <h4 className="result__sub">Busiest components at peak</h4>
       <ul className="util">

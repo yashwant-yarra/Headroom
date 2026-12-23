@@ -48,6 +48,8 @@ export type NodeState = { in: number; out: number; util: number; backlog: number
   inProgress?: number; limitRps?: number; atLimit?: boolean; breakerOpen?: boolean; hitRate?: number; degraded?: number }
 export type RequestMetrics = { rps: number; throughput: number; errorRate: number; latencyMs: number; p95Ms: number; p99Ms: number }
 export type RequestStats = RequestMetrics & { synchronous?: RequestMetrics; queueable?: RequestMetrics }
+// Where the average response time goes. The parts add up to it.
+export type TimeSpent = { nodes: Record<string, { workMs: number; waitMs?: number }>; networkMs?: number }
 export type SimState = {
   t: number
   clientRps: number
@@ -59,6 +61,7 @@ export type SimState = {
   nodes: Record<string, NodeState>
   edgeFlow: number[]
   requests?: Record<string, RequestStats>
+  time?: TimeSpent
 }
 
 declare global {
@@ -140,6 +143,7 @@ export type Report = {
   maxErrorRate: number
   peakLatencyMs: number
   peakP99Ms: number
+  slowest?: TimeSpent & { atS: number; rps: number; latencyMs: number } // when responses took longest
   peakReplicas?: Record<string, number>
   atLimit?: string[] // servers that held as many requests at once as they can
   finalLatencyMs: number

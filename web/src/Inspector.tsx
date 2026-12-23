@@ -2,8 +2,10 @@ import { useState } from 'react'
 import type { Edge } from '@xyflow/react'
 import { latencyOf, wholeNumbers, type SysNode } from './design'
 import { providerOf, serviceById } from './services'
-import type { Catalog, NodeParams, NodeState } from './sim'
-import { fmt, Glyph } from './SysNode'
+import type { Catalog, NodeParams, NodeState, TimeSpent } from './sim'
+import { fmt, Glyph, ms } from './SysNode'
+import { shareText, timeRows } from './timeSpent'
+import { TimeSpentChart } from './TimeSpentChart'
 
 // placeholder marks fields where 0 means "off" or "default": they show empty instead of 0.
 type Field = { key: keyof NodeParams; label: string; hint: string; min: number; max: number; step: number; pct?: boolean; placeholder?: string }
@@ -41,23 +43,34 @@ const fields: Record<string, Field[]> = {
   queue: [{ key: 'maxBacklog', label: 'Buffer size', hint: 'messages held before new ones are rejected', min: 0, max: 1e7, step: 100 }],
 }
 
-export function Inspector({ node, edge, live, catalog, onChange, onDelete, onEdgeLatency, onGroupLatency }: {
+export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalog, onChange, onDelete, onEdgeLatency, onGroupLatency }: {
   node: SysNode | undefined
   edge?: Edge
   onEdgeLatency: (ms: number) => void
   onGroupLatency: (ms: number) => number // returns how many connections changed
   catalog: Catalog
   live: NodeState | undefined
+  time: TimeSpent | undefined
+  labelOf: (id: string) => string
+  onHighlight: (id: string) => void
   onChange: (patch: Partial<NodeParams>) => void
   onDelete: () => void
 }) {
   if (!node && edge) return <EdgeInspector edge={edge} onChange={onEdgeLatency} />
   if (!node) {
     return (
-      <div className="panel__empty">
-        <p>Select a component to tune it.</p>
-        <p>Drag from a right or bottom output to a left or top input to send traffic. Press Delete to remove what's selected.</p>
-      </div>
+      <>
+        <div className="panel__empty">
+          <p>Select a component to tune it.</p>
+          <p>Drag from a right or bottom output to a left or top input to send traffic. Press Delete to remove what's selected.</p>
+        </div>
+        {time && timeRows(time, labelOf).length > 0 && (
+          <section aria-label="Where the time goes now">
+            <h3 className="result__sub">Where a request's time goes now</h3>
+            <TimeSpentChart time={time} labelOf={labelOf} onPick={onHighlight} />
+          </section>
+        )}
+      </>
     )
   }
   const d = node.data
@@ -82,6 +95,7 @@ export function Inspector({ node, edge, live, catalog, onChange, onDelete, onEdg
     ['Autoscaling', fields.autoscale],
   ]
   const degraded = d.degraded ?? 0
+  const spent = time && timeRows(time, labelOf, Infinity).find((r) => r.id === node.id)
 
   return (
     <div className="inspector">
@@ -141,6 +155,7 @@ export function Inspector({ node, edge, live, catalog, onChange, onDelete, onEdg
           <dt>Waiting</dt><dd>{fmt(live.backlog)}</dd>
           {live.inProgress !== undefined && <><dt>In progress</dt><dd>{fmt(live.inProgress)}{!!d.maxConcurrent && ` of ${fmt(d.maxConcurrent * live.replicas * (1 - (live.degraded ?? 0)))}`}</dd></>}
           <dt>Latency here</dt><dd>{Math.round(live.latencyMs)} ms</dd>
+          {spent && <><dt>Part of a response</dt><dd>{ms(spent.ms)} · {shareText(spent.share)}</dd></>}
           <dt>Replicas now</dt><dd>{live.replicas}</dd>
           {!!live.retried && live.retried > 0.5 && <><dt>Retries</dt><dd>{fmt(live.retried)} req/s</dd></>}
           {live.hitRate !== undefined && <><dt>Hit rate now</dt><dd>{Math.round(live.hitRate * 100)}%</dd></>}
