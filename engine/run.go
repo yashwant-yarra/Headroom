@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -120,6 +121,9 @@ func Run(g Graph, p Profile) (Report, error) {
 	s, err := New(g)
 	if err != nil {
 		return Report{}, err
+	}
+	if !slices.ContainsFunc(g.Nodes, func(n Node) bool { return n.Kind == Client }) {
+		return Report{}, errors.New("nothing sends traffic in this design: add a Users component")
 	}
 	outage := -1
 	if p.Outage != nil {
