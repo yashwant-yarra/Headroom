@@ -82,7 +82,7 @@ web/             React + Vite + React Flow frontend
 
 ## Run locally
 
-Requires Go 1.26+ and Node 22.12+.
+Requires Go 1.26+ and Node 22.18+.
 
 ```bash
 make dev               # API on :8080, app on http://localhost:5173
@@ -90,11 +90,13 @@ make dev               # API on :8080, app on http://localhost:5173
 
 You can also run `npm run dev` from `web/` after installing dependencies. Both commands wait for the Go API before opening the Vite server. Set `PORT` before starting if you need a different API port.
 
-Run the tests:
+Run the Go and frontend tests and the type check:
 
 ```bash
 make test
 ```
+
+GitHub runs the same command, and a production build, on every push and pull request.
 
 Run a production-like build on one port:
 
