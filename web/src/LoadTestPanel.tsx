@@ -4,12 +4,8 @@ import { outageText } from './outages'
 import type { Outage, Profile, Report, RequestReport, RequestSummary } from './sim'
 import type { Slo, SloCheck } from './slo'
 import { fmt, heat, ms } from './SysNode'
-
-const shapes: { type: Profile['type']; name: string; hint: string }[] = [
-  { type: 'ramp', name: 'Ramp up', hint: 'Grow traffic steadily to find where it breaks.' },
-  { type: 'spike', name: 'Spike', hint: 'Hold the start rate, burst to the peak, then drop back.' },
-  { type: 'soak', name: 'Steady', hint: 'Hold the peak rate the whole time.' },
-]
+import { timeText } from './time'
+import { TrafficFields } from './TrafficFields'
 
 export type Baseline = { report: Report; cost: number }
 
@@ -36,8 +32,6 @@ export function LoadTestPanel({ rps, canRun, report, running, error, onRun, labe
     const { outages: _, ...rest } = initialProfile ?? { type: 'ramp', startRps: 0, durationS: 60 }
     return rest
   })
-  const set = (patch: Partial<Profile>) => setProfile((p) => ({ ...p, ...patch }))
-  const num = (v: string, max: number) => Math.min(max, Math.max(0, Number(v) || 0))
   const peakRps = profile.peakRps ?? Math.min(1e6, Math.max(100, rps * 3))
   const [planned, setOutages] = useState<Outage[]>(initialProfile?.outages ?? [])
   const outages = planned.filter((o) => components.includes(o.node)) // a deleted component can't fail
@@ -49,36 +43,15 @@ export function LoadTestPanel({ rps, canRun, report, running, error, onRun, labe
         onSlo(e.target.value === '' || !Number.isFinite(v) || v < 0 ? rest : { ...rest, [key]: v / scale })
       }} />
   )
-  const outagesOK = outages.every((o) => o.atS < profile.durationS)
+  const ready = outages.every((o) => o.atS < profile.durationS) && (profile.type !== 'custom' || !!profile.points)
+  const run = () => {
+    const { points, ...rest } = profile
+    onRun({ ...rest, peakRps, ...(profile.type === 'custom' ? { points } : {}), ...(outages.length ? { outages } : {}) })
+  }
 
   return (
     <div className="loadtest">
-      <fieldset className="shape">
-        <legend className="field__label">Traffic shape</legend>
-        {shapes.map((s) => (
-          <label key={s.type} className={`shape__opt${profile.type === s.type ? ' shape__opt--on' : ''}`}>
-            <input type="radio" name="shape" checked={profile.type === s.type} onChange={() => set({ type: s.type })} />
-            <span>{s.name}</span>
-          </label>
-        ))}
-        <p className="field__hint">{shapes.find((s) => s.type === profile.type)?.hint}</p>
-      </fieldset>
-      <div className="row3">
-        {profile.type !== 'soak' && (
-          <label className="field">
-            <span className="field__label">Start req/s</span>
-            <input type="number" min={0} value={profile.startRps} onChange={(e) => set({ startRps: num(e.target.value, 1e6) })} />
-          </label>
-        )}
-        <label className="field">
-          <span className="field__label">Peak req/s</span>
-          <input type="number" min={0} max={1e6} value={peakRps} onChange={(e) => set({ peakRps: num(e.target.value, 1e6) })} />
-        </label>
-        <label className="field">
-          <span className="field__label">Seconds</span>
-          <input type="number" min={1} max={600} value={profile.durationS} onChange={(e) => set({ durationS: Math.max(1, num(e.target.value, 600)) })} />
-        </label>
-      </div>
+      <TrafficFields profile={{ ...profile, peakRps }} onChange={(patch) => setProfile((p) => ({ ...p, ...patch }))} />
       <fieldset className="inspector__group">
         <legend className="field__label">Targets</legend>
         <div className="row3">
@@ -88,7 +61,7 @@ export function LoadTestPanel({ rps, canRun, report, running, error, onRun, labe
         </div>
       </fieldset>
       <OutageFields outages={outages} onChange={setOutages} components={components} labelOf={labelOf} durationS={profile.durationS} />
-      <button className="btn btn--primary" onClick={() => onRun({ ...profile, peakRps, ...(outages.length ? { outages } : {}) })} disabled={running || !canRun || !outagesOK}>
+      <button className="btn btn--primary" onClick={run} disabled={running || !canRun || !ready}>
         {running ? 'Running load test…' : 'Run load test'}
       </button>
       {error && <p className="error" role="alert">{error}</p>}
@@ -259,7 +232,7 @@ function Chart({ report, baseline }: { report: Report; baseline?: Report }) {
   const s = report.series
   if (s.length < 2) return null
   const b = baseline && baseline !== report ? baseline.series : []
-  const maxT = Math.max(s[s.length - 1].t, b.at(-1)?.t ?? 0)
+  const maxT = Math.max(report.profile.durationS, b.length ? baseline!.profile.durationS : 0)
   const maxR = Math.max(...s.map((p) => p.rps), ...b.map((p) => p.rps), 1)
   const x = (t: number) => (t / maxT) * W
   const y = (r: number) => H - (r / maxR) * (H - 6) - 1
@@ -271,7 +244,7 @@ function Chart({ report, baseline }: { report: Report; baseline?: Report }) {
   const outages = report.profile.outages ?? []
   return (
     <figure className="chart">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Offered and served requests per second over the test">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Traffic offered and served over the test">
         {outages.map((o, i) => (
           <rect key={i} className="chart__outage" x={x(o.atS)} width={Math.max(1, x(Math.min(o.atS + o.forS, maxT)) - x(o.atS))} y={0} height={H} />
         ))}
@@ -290,7 +263,7 @@ function Chart({ report, baseline }: { report: Report; baseline?: Report }) {
         <span className="key key--p99">p99 (peak {ms(maxP99)})</span>
         {!!outages.length && <span className="key key--outage">Component trouble</span>}
         {b.length > 1 && <span className="key key--base">Baseline</span>}
-        <span className="chart__axis">{fmt(maxR)} req/s peak over {Math.round(maxT)} s</span>
+        <span className="chart__axis">{fmt(maxR)} req/s peak over {timeText(maxT)}</span>
       </figcaption>
     </figure>
   )

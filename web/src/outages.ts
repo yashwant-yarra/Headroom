@@ -1,4 +1,5 @@
 import type { Outage } from './sim'
+import { timeText } from './time.ts'
 
 export const MAX_OUTAGES = 10
 
@@ -11,7 +12,7 @@ export function outageText(o: Outage, label: string): string {
   const what = troubleOf(o)
   const how = what === 'slower' ? `is ${o.slower}× slower${o.lost ? ` and loses ${Math.round(o.lost * 100)}% of its capacity` : ''}` :
     what === 'lost' ? `loses ${Math.round(o.lost! * 100)}% of its capacity` : 'is down'
-  return `${label} ${how} from ${o.atS} s to ${o.atS + o.forS} s`
+  return `${label} ${how} from ${timeText(o.atS)} to ${timeText(o.atS + o.forS)}`
 }
 
 // sameOutages reports whether two tests put a design through the same trouble.

@@ -509,9 +509,16 @@ a.btn { color: inherit; text-decoration: none; }
 .shape__opt:has(input:focus-visible) { outline: 2px solid var(--strain); outline-offset: 2px; }
 .shape__opt--on { border-color: var(--line); background: var(--ink-raised); font-weight: 600; }
 .shape .field__hint { flex-basis: 100%; }
+.duration { display: flex; gap: 0.25rem; }
+.duration input { min-width: 3.2rem; }
+.duration select { width: auto; padding-inline: 0.2rem; }
+.recorded { display: flex; flex-direction: column; gap: 0.6rem; }
+.recorded textarea { font-family: ui-monospace, monospace; font-size: 0.8rem; resize: vertical; }
+.recorded__file { align-self: end; text-align: center; }
 .outage { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.6rem; border: 1px solid var(--grid-major); border-radius: 3px; }
 .outage .btn--quiet { padding-block: 0; }
 .row3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 0.6rem; }
+.row3:has(.duration) { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
 .error { margin: 0; color: var(--over); font-weight: 500; }
 .stale { margin: 0 0 0.9rem; padding: 0.5rem 0.7rem; border-left: 3px solid var(--strain); color: var(--strain); font-size: 0.88rem; }
 .linkish { background: none; border: 0; padding: 0; color: var(--line); font-weight: 600; text-decoration: underline; text-decoration-color: var(--line-dim); text-underline-offset: 3px; cursor: pointer; }

@@ -1,3 +1,4 @@
+import { DurationInput } from './DurationInput'
 import type { Outage } from './sim'
 import { MAX_OUTAGES, troubleOf, type Trouble } from './outages'
 
@@ -15,8 +16,8 @@ export function OutageFields({ outages, onChange, components, labelOf, durationS
   const set = (i: number, patch: Partial<Outage>) => onChange(outages.map((o, k) => k === i ? { ...o, ...patch } : o))
   const add = () => {
     const last = outages.at(-1)
-    const atS = last ? Math.min(last.atS + last.forS + 5, durationS - 1) : Math.floor(durationS / 3)
-    onChange([...outages, { node: last?.node ?? components[0], atS: Math.max(0, atS), forS: 10 }])
+    const atS = last ? Math.min(Math.round(last.atS + last.forS * 1.5), durationS - 1) : Math.floor(durationS / 3)
+    onChange([...outages, { node: last?.node ?? components[0], atS: Math.max(0, atS), forS: durationS > 600 ? 600 : 10 }])
   }
   return (
     <fieldset className="inspector__group">
@@ -54,14 +55,8 @@ export function OutageFields({ outages, onChange, components, labelOf, durationS
                   <input type="number" min={1} max={100} step={5} value={Math.round(o.lost! * 100)} onChange={(e) => set(i, { lost: clamp(e.target.value, 1, 100) / 100 })} />
                 </label>
               )}
-              <label className="field">
-                <span className="field__label">At second</span>
-                <input type="number" min={0} max={durationS} value={o.atS} onChange={(e) => set(i, { atS: clamp(e.target.value, 0, durationS) })} />
-              </label>
-              <label className="field">
-                <span className="field__label">For seconds</span>
-                <input type="number" min={1} max={durationS} value={o.forS} onChange={(e) => set(i, { forS: clamp(e.target.value, 1, durationS) })} />
-              </label>
+              <DurationInput label="Starts after" max={durationS} seconds={o.atS} onChange={(atS) => set(i, { atS })} />
+              <DurationInput label="Lasts" min={1} max={durationS} seconds={o.forS} onChange={(forS) => set(i, { forS })} />
             </div>
             <button type="button" className="btn btn--quiet" onClick={() => onChange(outages.filter((_, k) => k !== i))} aria-label={`Remove failure ${i + 1}`}>Remove</button>
           </div>

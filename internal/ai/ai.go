@@ -3,10 +3,12 @@
 package ai
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -62,6 +64,7 @@ const Rules = `How the simulator works (reason with these rules, not general int
 - A rate limiter rejects traffic above its capacity immediately, which protects downstream components.
 - degraded is the share of a node's capacity that is lost; 1 means the node is down. Load balancers, gateways, rate limiters, queues and users skip a down target when another target is up, so replicas behind a load balancer survive one failure; a lone down node fails everything sent to it.
 - timeoutMs on a node makes callers give up when the path from that node is slower; those requests fail. retries on a node makes callers retry failed or timed-out calls that many times: it hides occasional failures but multiplies load on an overloaded node (a retry storm).
+- A load test ramps up, spikes, holds steady (soak), follows one day (rising from startRps at its quietest to peakRps halfway and back) or replays recorded traffic (custom). Time is real: a day has 86400 seconds, and scale delays and cooldowns keep their length.
 - A load test's outages list what goes wrong with a component from atS for forS seconds. It is down, unless lost gives the share of its capacity that goes or slower says how many times longer each request takes. A slowed component keeps the same workers, so its capacity falls by the same factor.
 - maxReplicas above replicas turns on autoscaling: after scaleDelayS (default 30s) above targetUtil (default 0.7) the node adds replicas up to maxReplicas, and removes them one at a time when well below target. Errors during the delay are expected.
 - breakerThreshold on a node is a circuit breaker: once more than that share of calls to it fail, callers fail 90% of calls at once for breakerCooldownS (default 10s) and send the rest as probes. It stops retry storms and lets the node recover, at the cost of fast errors.
@@ -128,15 +131,25 @@ var schema = map[string]any{
 	},
 }
 
-// TrimReport keeps the prompt small: ~30 evenly spaced samples tell the story.
+const trimmedSamples = 30
+
+// TrimReport keeps the prompt small: about 30 samples tell the story. They are the first, the
+// last and the worst moment of each stretch between, so a short failure isn't lost.
 func TrimReport(r *engine.Report) *engine.Report {
-	if r == nil || len(r.Series) <= 30 {
+	if r == nil || len(r.Series) <= trimmedSamples && len(r.Profile.Points) == 0 {
 		return r
 	}
 	c := *r
-	c.Series = make([]engine.Sample, 30)
-	for i := range c.Series {
-		c.Series[i] = r.Series[i*(len(r.Series)-1)/(len(c.Series)-1)]
+	c.Profile.Points = nil // the samples show the same traffic
+	if n := len(r.Series); n > trimmedSamples {
+		c.Series = make([]engine.Sample, trimmedSamples)
+		c.Series[0], c.Series[trimmedSamples-1] = r.Series[0], r.Series[n-1]
+		stretches := trimmedSamples - 2
+		for i := range stretches {
+			c.Series[i+1] = slices.MaxFunc(r.Series[1+i*(n-2)/stretches:1+(i+1)*(n-2)/stretches], func(a, b engine.Sample) int {
+				return cmp.Or(cmp.Compare(a.ErrorRate, b.ErrorRate), cmp.Compare(a.P99Ms, b.P99Ms))
+			})
+		}
 	}
 	return &c
 }

@@ -220,6 +220,13 @@ func (s *Sim) SetDegraded(id string, f float64) {
 
 func baseReplicas(n Node) int { return max(1, n.Replicas) }
 
+func (n Node) scaleDelay() float64 {
+	if n.ScaleDelayS <= 0 {
+		return 30
+	}
+	return n.ScaleDelayS
+}
+
 func (s *Sim) capacity(i int) float64 {
 	n := s.g.Nodes[i]
 	if n.Kind == Client {
@@ -270,12 +277,9 @@ func (s *Sim) autoscale(i int, util, dt float64) {
 	if n.MaxReplicas <= base || s.degraded[i] >= 1 {
 		return
 	}
-	target, delay := n.TargetUtil, n.ScaleDelayS
+	target, delay := n.TargetUtil, n.scaleDelay()
 	if target <= 0 {
 		target = 0.7
-	}
-	if delay <= 0 {
-		delay = 30
 	}
 	switch {
 	case util > target:

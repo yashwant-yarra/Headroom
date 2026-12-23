@@ -61,5 +61,6 @@ export function markPassed(id: string) {
 export function isChallengeRun(c: Challenge, p: Profile) {
   const want = c.profile
   return p.type === want.type && p.peakRps === want.peakRps && p.durationS === want.durationS &&
-    (p.type === 'soak' || p.startRps === want.startRps) && sameOutages(p.outages, want.outages)
+    (p.type === 'soak' || p.startRps === want.startRps) && sameOutages(p.outages, want.outages) &&
+    JSON.stringify(p.points) === JSON.stringify(want.points)
 }

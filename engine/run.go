@@ -8,12 +8,20 @@ import (
 )
 
 type Profile struct {
-	Type      string   `json:"type"` // ramp | spike | soak
+	Type      string   `json:"type"` // ramp | spike | soak | day | custom
 	StartRPS  float64  `json:"startRps"`
 	PeakRPS   float64  `json:"peakRps"`
 	DurationS float64  `json:"durationS"`
 	Outages   []Outage `json:"outages,omitempty"` // what goes wrong during the test
+
+	Points [][2]float64 `json:"points,omitempty"` // custom: [seconds, req/s] pairs in order of time, joined by straight lines
 }
+
+const (
+	maxDuration        = 24 * 3600.0
+	maxPoints          = 1500     // a day, minute by minute, with some room
+	spikeFrom, spikeTo = 0.3, 0.5 // when a spike holds its peak, as shares of the test
+)
 
 // Outage is trouble with one component for part of a test. It is down unless Lost or Slower
 // says it only struggles.
@@ -85,7 +93,7 @@ func (r *RequestSummary) record(m RequestMetrics) {
 
 type Report struct {
 	Profile         Profile            `json:"profile"`
-	Series          []Sample           `json:"series"` // one per second, at spike transitions and at the end
+	Series          []Sample           `json:"series"` // one per second, at spike transitions and at the end; tests over 10 minutes have up to 600, each the worst moment of its stretch
 	PeakUtil        map[string]float64 `json:"peakUtil"`
 	FirstSaturated  string             `json:"firstSaturated,omitempty"` // node that hit 100% first
 	SaturatedAtRPS  float64            `json:"saturatedAtRps,omitempty"`
@@ -108,12 +116,23 @@ const (
 
 func (p Profile) Validate() error {
 	switch p.Type {
-	case "ramp", "spike", "soak":
+	case "ramp", "spike", "soak", "day":
+	case "custom":
+		if len(p.Points) < 2 || len(p.Points) > maxPoints {
+			return fmt.Errorf("custom traffic needs 2..%d points", maxPoints)
+		}
+		before := math.Inf(-1)
+		for _, at := range p.Points {
+			if !(at[0] >= 0 && at[0] <= maxDuration && at[0] > before && at[1] >= 0 && at[1] <= 1e6) {
+				return errors.New("custom traffic needs points in order of time, within a day, at 0..1e6 rps")
+			}
+			before = at[0]
+		}
 	default:
 		return fmt.Errorf("unknown profile type %q", p.Type)
 	}
-	if math.IsNaN(p.DurationS) || p.DurationS < 1 || p.DurationS > 600 {
-		return fmt.Errorf("duration must be 1..600s")
+	if math.IsNaN(p.DurationS) || p.DurationS < 1 || p.DurationS > maxDuration {
+		return fmt.Errorf("duration must be 1..%gs", maxDuration)
 	}
 	for _, v := range []float64{p.StartRPS, p.PeakRPS} {
 		if math.IsNaN(v) || v < 0 || v > 1e6 {
@@ -137,13 +156,33 @@ func (p Profile) target(t float64) float64 {
 	case "ramp":
 		return p.StartRPS + (p.PeakRPS-p.StartRPS)*t/p.DurationS
 	case "spike":
-		if t >= p.DurationS*0.3 && t < p.DurationS*0.5 {
+		if t >= p.DurationS*spikeFrom && t < p.DurationS*spikeTo {
 			return p.PeakRPS
 		}
 		return p.StartRPS
+	case "day": // quietest at both ends, busiest halfway
+		return p.StartRPS + (p.PeakRPS-p.StartRPS)*(1-math.Cos(2*math.Pi*t/p.DurationS))/2
+	case "custom":
+		i := p.after(t)
+		if i == 0 || p.Points[i][0] <= t { // before the first point or after the last
+			return p.Points[i][1]
+		}
+		a, b := p.Points[i-1], p.Points[i]
+		return a[1] + (b[1]-a[1])*(t-a[0])/(b[0]-a[0])
 	default:
 		return p.PeakRPS
 	}
+}
+
+// after is the index of the first custom point later than t, or of the last point.
+func (p Profile) after(t float64) int {
+	i, _ := slices.BinarySearchFunc(p.Points, t, func(at [2]float64, t float64) int {
+		if at[0] <= t {
+			return -1
+		}
+		return 1
+	})
+	return min(i, len(p.Points)-1)
 }
 
 // Run drives the graph through a traffic profile and summarizes what broke.
@@ -175,15 +214,15 @@ func Run(g Graph, p Profile) (Report, error) {
 		}
 		r.RequestTypes = append(r.RequestTypes, summary)
 	}
-	steps := int(math.Ceil(p.DurationS / tick))
 	var st State
+	clock := pace{p: p}
+	every := max(1, p.DurationS/shortTest) // seconds between samples
+	var worst Sample                       // of a long test, since the last sample
 	lastTarget := p.target(0)
-	for k := 1; k <= steps; k++ {
-		t := min(float64(k)*tick, p.DurationS)
-		dt := t - float64(k-1)*tick
-		if dt <= 0 {
-			break
-		}
+	for t := 0.0; t < p.DurationS; {
+		before := t
+		t = clock.next(s, st)
+		dt := t - before
 		target := p.target(t)
 		s.SetTotalRPS(target)
 		for i, outages := range troubled {
@@ -226,8 +265,19 @@ func Run(g Graph, p Profile) (Report, error) {
 				req.Queueable.record(*m.Queueable)
 			}
 		}
-		if k%int(math.Round(1/tick)) == 0 || t == p.DurationS || (p.Type == "spike" && (k == 1 || target != lastTarget)) {
-			r.Series = append(r.Series, Sample{T: t, RPS: st.ClientRPS, Throughput: st.Throughput, ErrorRate: st.ErrorRate, LatencyMs: st.LatencyMs, P99Ms: st.P99Ms})
+		now := Sample{T: t, RPS: st.ClientRPS, Throughput: st.Throughput, ErrorRate: st.ErrorRate, LatencyMs: st.LatencyMs, P99Ms: st.P99Ms}
+		if every == 1 {
+			if clock.k%int(math.Round(1/tick)) == 0 || t == p.DurationS || (p.Type == "spike" && (clock.k == 1 || target != lastTarget)) {
+				r.Series = append(r.Series, now)
+			}
+		} else {
+			// Minutes can pass between samples of a long test, so show the worst moment of each stretch.
+			if worst.T == 0 || now.ErrorRate > worst.ErrorRate || now.ErrorRate == worst.ErrorRate && now.P99Ms >= worst.P99Ms {
+				worst = now
+			}
+			if math.Floor(t/every) > math.Floor(before/every) || t == p.DurationS {
+				r.Series, worst = append(r.Series, worst), Sample{}
+			}
 		}
 		lastTarget = target
 	}
