@@ -40,3 +40,17 @@ test('links with bad targets or latency are rejected', () => {
   assert.equal(importJSON(JSON.stringify({ ...p, o: { surprise: 1 } }), catalog), null)
   assert.equal(importJSON(JSON.stringify({ ...p, l: [{ from: 'u', to: 'app', ms: 1e9 }] }), catalog), null)
 })
+
+test('links with a wrongly typed field are rejected before they reach the canvas', () => {
+  const withField = (field: string, value: unknown) => {
+    const p = JSON.parse(exportJSON(design))
+    p.n[1][1][field] = value
+    return importJSON(JSON.stringify(p), catalog)
+  }
+  for (const [field, value] of [['service', 5], ['label', {}], ['capacity', '300'], ['replicas', {}], ['degraded', [1]], ['width', true]] as const) {
+    assert.equal(withField(field, value), null, field)
+  }
+  assert.ok(withField('service', 'aws.ec2'))
+  assert.ok(withField('capacity', null)) // how JSON stores NaN: an old autosave must still open
+  assert.ok(withField('somethingNewer', { a: 1 })) // unknown fields are ignored
+})

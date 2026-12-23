@@ -79,6 +79,22 @@ export function importJSON(text: string, catalog: Catalog): Design | null {
   }
 }
 
+const paramTypes: Record<keyof NodeParams, 'string' | 'number'> = {
+  kind: 'string', label: 'string', service: 'string', rps: 'number', capacity: 'number', replicas: 'number', latencyMs: 'number',
+  hitRate: 'number', maxBacklog: 'number', degraded: 'number', timeoutMs: 'number', retries: 'number', maxReplicas: 'number',
+  targetUtil: 'number', scaleDelayS: 'number', breakerThreshold: 'number', breakerCooldownS: 'number', warmupS: 'number',
+  readReplicas: 'number', width: 'number', height: 'number',
+}
+
+// validParams checks field types only, so nothing on the canvas can crash on them; the engine checks ranges.
+// null counts as unset: that is how JSON stores a number that isn't finite.
+function validParams(data: NodeParams): boolean {
+  return Object.entries(paramTypes).every(([key, type]) => {
+    const value = data[key as keyof NodeParams]
+    return value == null || (type === 'number' ? Number.isFinite(value) : typeof value === 'string')
+  })
+}
+
 function fromPacked(p: Packed, catalog: Catalog): Design | null {
   if (!p || typeof p !== 'object') return null
   try {
@@ -87,7 +103,7 @@ function fromPacked(p: Packed, catalog: Catalog): Design | null {
     for (const [id, data, x, y] of p.n) {
       if (typeof id !== 'string' || !id || kinds.has(id) || !data || typeof data.kind !== 'string' ||
           (data.kind !== 'group' && !Object.hasOwn(catalog, data.kind)) ||
-          !Number.isFinite(x) || !Number.isFinite(y) || (data.label != null && typeof data.label !== 'string')) return null
+          !Number.isFinite(x) || !Number.isFinite(y) || !validParams(data)) return null
       kinds.set(id, data.kind)
     }
     for (const [source, target] of p.e) {
