@@ -54,7 +54,10 @@ func main() {
 		if sim == nil {
 			return ""
 		}
-		return result(sim.Step(args[0].Float()), nil)
+		st := sim.Step(args[0].Float())
+		spent := sim.TimeSpent()
+		st.Time = &spent
+		return result(st, nil)
 	}))
 	select {}
 }

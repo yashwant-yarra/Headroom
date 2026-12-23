@@ -2,6 +2,7 @@ package engine
 
 import (
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -449,15 +450,71 @@ func TestTailLatencyIsOrdered(t *testing.T) {
 func TestOutageWindowInLoadTest(t *testing.T) {
 	g := twinServers(100, nil)
 	g.Edges = []Edge{{From: "u", To: "lb"}, {From: "lb", To: "a"}} // no redundancy
-	r, err := Run(g, Profile{Type: "soak", PeakRPS: 100, DurationS: 30, Outage: &Outage{Node: "a", AtS: 10, ForS: 5}})
+	r, err := Run(g, Profile{Type: "soak", PeakRPS: 100, DurationS: 30, Outages: []Outage{{Node: "a", AtS: 10, ForS: 5}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r.MaxErrorRate < 0.99 || r.Series[len(r.Series)-1].ErrorRate != 0 {
 		t.Fatalf("expected full outage then recovery: max err %v, final %+v", r.MaxErrorRate, r.Series[len(r.Series)-1])
 	}
-	if _, err := Run(g, Profile{Type: "soak", PeakRPS: 100, DurationS: 30, Outage: &Outage{Node: "u", AtS: 1, ForS: 1}}); err == nil {
-		t.Fatal("an outage on a client should be rejected")
+	for name, outages := range map[string][]Outage{
+		"on a client":         {{Node: "u", AtS: 1, ForS: 1}},
+		"on nothing":          {{Node: "ghost", AtS: 1, ForS: 1}},
+		"after the test":      {{Node: "a", AtS: 30, ForS: 1}},
+		"for no time":         {{Node: "a", AtS: 1}},
+		"losing over 100%":    {{Node: "a", AtS: 1, ForS: 1, Lost: 1.1}},
+		"faster than usual":   {{Node: "a", AtS: 1, ForS: 1, Slower: 0.5}},
+		"far too slow":        {{Node: "a", AtS: 1, ForS: 1, Slower: 101}},
+		"second of two wrong": {{Node: "a", AtS: 1, ForS: 1}, {Node: "a", AtS: -1, ForS: 1}},
+		"too many":            slices.Repeat([]Outage{{Node: "a", AtS: 1, ForS: 1}}, maxOutages+1),
+	} {
+		if _, err := Run(g, Profile{Type: "soak", PeakRPS: 100, DurationS: 30, Outages: outages}); err == nil {
+			t.Errorf("an outage %s should be rejected", name)
+		}
+	}
+}
+
+// at returns the sample taken when second s of the test ended.
+func (r Report) at(s int) Sample { return r.Series[s-1] }
+
+func TestSeveralOutagesInOneTest(t *testing.T) {
+	r, err := Run(monolith(200, 1), Profile{Type: "soak", PeakRPS: 200, DurationS: 100, Outages: []Outage{
+		{Node: "app", AtS: 10, ForS: 5},               // down
+		{Node: "app", AtS: 30, ForS: 10, Lost: 0.5},   // 150 of 300 req/s left
+		{Node: "db", AtS: 60, ForS: 10, Slower: 5},    // 100 of 500 req/s left
+		{Node: "db", AtS: 65, ForS: 10, Lost: 0.9999}, // overlaps, and outlasts, the slowdown
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		s      int
+		failed float64
+	}{{9, 0}, {14, 1}, {25, 0}, {39, 0.25}, {55, 0}, {64, 0.5}, {69, 1}, {74, 1}, {95, 0}} {
+		if got := r.at(want.s).ErrorRate; math.Abs(got-want.failed) > 0.02 {
+			t.Errorf("at %d s: want %.0f%% of requests failing, got %.1f%%", want.s, want.failed*100, got*100)
+		}
+	}
+	if r.at(63).LatencyMs < 5*r.at(55).LatencyMs {
+		t.Errorf("a slowed database should slow every request: %v ms, usually %v ms", r.at(63).LatencyMs, r.at(55).LatencyMs)
+	}
+}
+
+func TestSlowdownKeepsTheSameWorkers(t *testing.T) {
+	// 5 times slower is the same as a component built with 5 times the latency and a fifth of the capacity.
+	slowed, err := New(monolith(80, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slowed.slower[2] = 5
+	g := monolith(80, 1)
+	g.Nodes[2].LatencyMs, g.Nodes[2].Capacity = 5*g.Nodes[2].LatencyMs, g.Nodes[2].Capacity/5
+	built, _ := New(g)
+	for range 300 {
+		a, b := slowed.Step(tick), built.Step(tick)
+		if math.Abs(a.LatencyMs-b.LatencyMs) > 1e-6 || a.Nodes["db"].Util != b.Nodes["db"].Util {
+			t.Fatalf("got %+v, want %+v", a, b)
+		}
 	}
 }
 
@@ -695,5 +752,256 @@ func TestLoadTestReportsServersAtTheirLimit(t *testing.T) {
 	}
 	if r, _ := Run(limited(200, 0, 5000), p); len(r.AtLimit) != 0 {
 		t.Fatalf("no limit was set, got %v", r.AtLimit)
+	}
+}
+
+func TestTrafficShapes(t *testing.T) {
+	day := Profile{Type: "day", StartRPS: 100, PeakRPS: 500, DurationS: 86400}
+	custom := Profile{Type: "custom", DurationS: 120, Points: [][2]float64{{10, 100}, {20, 300}, {60, 0}}}
+	for _, c := range []struct {
+		p       Profile
+		at, rps float64
+	}{
+		{day, 0, 100}, {day, 21600, 300}, {day, 43200, 500}, {day, 86400, 100},
+		{custom, 0, 100}, {custom, 10, 100}, {custom, 15, 200}, {custom, 20, 300}, {custom, 40, 150}, {custom, 60, 0}, {custom, 120, 0},
+	} {
+		if err := c.p.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.p.target(c.at); math.Abs(got-c.rps) > 1e-6 {
+			t.Errorf("%s at %v s: want %v req/s, got %v", c.p.Type, c.at, c.rps, got)
+		}
+	}
+	for name, p := range map[string]Profile{
+		"no points":        {Type: "custom", DurationS: 60},
+		"one point":        {Type: "custom", DurationS: 60, Points: [][2]float64{{0, 1}}},
+		"out of order":     {Type: "custom", DurationS: 60, Points: [][2]float64{{5, 1}, {5, 2}}},
+		"negative traffic": {Type: "custom", DurationS: 60, Points: [][2]float64{{0, 1}, {5, -2}}},
+		"not a number":     {Type: "custom", DurationS: 60, Points: [][2]float64{{0, 1}, {math.NaN(), 2}}},
+		"too many points":  {Type: "custom", DurationS: 60, Points: make([][2]float64, maxPoints+1)},
+		"over a day":       {Type: "soak", DurationS: 86401},
+	} {
+		if p.Validate() == nil {
+			t.Errorf("%s should be rejected", name)
+		}
+	}
+}
+
+// TestLongTestsMatchAnEvenTick checks that skipping quickly through hours of traffic finds the
+// same trouble as simulating every tenth of a second of them.
+func TestLongTestsMatchAnEvenTick(t *testing.T) {
+	scaled := monolith(100, 1)
+	scaled.Nodes[1].MaxReplicas, scaled.Nodes[2].Replicas = 8, 4
+	queued := monolith(100, 4)
+	queued.Nodes = append(queued.Nodes, node("q", Queue, func(n *Node) { n.Capacity = 350 }))
+	queued.Edges = []Edge{{From: "u", To: "app"}, {From: "app", To: "q"}, {From: "q", To: "db"}}
+	full := limited(100, 60, 200)
+	for name, c := range map[string]struct {
+		g    Graph
+		peak float64
+	}{"overloaded at the peak": {monolith(100, 1), 330}, "autoscaled": {scaled, 1500}, "queue that fills and drains": {queued, 500}, "server full of waiting requests": {full, 400}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := Profile{Type: "day", StartRPS: 50, PeakRPS: c.peak, DurationS: 7200, Outages: []Outage{{Node: "db", AtS: 1000, ForS: 120, Slower: 4}}}
+			got, err := Run(c.g, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, _ := New(c.g)
+			var latency, p99, failed, broke, replicas float64
+			for k := 1; k <= 72000; k++ {
+				at := float64(k) * tick
+				s.SetTotalRPS(p.target(at))
+				if s.slower[2] = 1; at > 1000 && at <= 1120 {
+					s.slower[2] = 4
+				}
+				st := s.Step(tick)
+				latency, p99, failed, replicas = max(latency, st.LatencyMs), max(p99, st.P99Ms), max(failed, st.ErrorRate), max(replicas, st.Nodes["app"].Replicas)
+				if broke == 0 && st.ErrorRate > breakingError {
+					broke = at
+				}
+			}
+			near(t, "worst latency", got.PeakLatencyMs, latency, 0.03)
+			near(t, "worst p99", got.PeakP99Ms, p99, 0.03)
+			if math.Abs(got.MaxErrorRate-failed) > 0.01 || math.Abs(got.BreakingAtS-broke) > 30 {
+				t.Errorf("failures peak at %.3f and begin at %.0f s, want %.3f and %.0f s", got.MaxErrorRate, got.BreakingAtS, failed, broke)
+			}
+			if r := got.PeakReplicas["app"]; r != 0 && r != replicas {
+				t.Errorf("scaled to %v replicas, want %v", r, replicas)
+			}
+			if len(got.Series) < 400 || len(got.Series) > 600 {
+				t.Errorf("want about 600 samples, got %d", len(got.Series))
+			}
+		})
+	}
+}
+
+func TestLongTestsShowShortFailures(t *testing.T) {
+	r, err := Run(monolith(100, 1), Profile{Type: "soak", PeakRPS: 100, DurationS: 86400, Outages: []Outage{{Node: "app", AtS: 40000, ForS: 2}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(r.Series, func(s Sample) bool { return s.ErrorRate == 1 }) {
+		t.Fatal("two seconds of a day should still show in the samples")
+	}
+}
+
+func TestTimeSpentAddsUp(t *testing.T) {
+	designs := accuracyDesigns()
+	troubled := monolith(100, 2)
+	troubled.Nodes[2].TimeoutMs, troubled.Nodes[2].Retries, troubled.Nodes[2].Degraded = 60, 2, 0.6
+	designs["timeouts and retries"] = troubled
+	designs["database down"] = monolith(100, 2)
+	designs["database down"].Nodes[2].Degraded = 1
+	designs["held requests"] = limited(100, 60, 200)
+	queued := monolith(100, 4)
+	queued.Nodes = append(queued.Nodes, node("q", Queue, nil))
+	queued.Edges = []Edge{{From: "u", To: "app"}, {From: "app", To: "q"}, {From: "q", To: "db"}}
+	queued.RequestTypes = []RequestType{{ID: "read", Weight: 1}, {ID: "email", Weight: 1, QueueableShare: 0.5}}
+	designs["queued work"] = queued
+	hot := monolith(100, 20)
+	hot.Nodes[2].Shards, hot.Nodes[2].HotShare, hot.Nodes[2].Retries, hot.Nodes[2].TimeoutMs = 4, 0.6, 2, 500
+	hot.Nodes = append(hot.Nodes, node("log", Storage, nil))
+	hot.Edges = append(hot.Edges, Edge{From: "db", To: "log", LatencyMs: 5})
+	designs["hot shard"] = hot
+	for name, g := range designs {
+		full := fullLoad(t, g)
+		if math.IsInf(full, 1) || full < 1 {
+			full = 300
+		}
+		for _, load := range []float64{0.2, 0.9, 1.3} {
+			s, _ := New(g)
+			s.SetTotalRPS(load * full)
+			for range 200 {
+				st, spent := s.Step(tick), s.TimeSpent()
+				sum := spent.NetworkMs
+				for id, part := range spent.Nodes {
+					if part.WorkMs < 0 || part.WaitMs < 0 {
+						t.Fatalf("%s: %s spends %+v", name, id, part)
+					}
+					sum += part.WorkMs + part.WaitMs
+				}
+				if math.Abs(sum-st.LatencyMs) > 1e-6*st.LatencyMs {
+					t.Fatalf("%s: parts add up to %v ms of %v ms", name, sum, st.LatencyMs)
+				}
+			}
+		}
+	}
+}
+
+func TestTimeSpentNamesTheCause(t *testing.T) {
+	far := accuracyDesigns()["distant region"]
+	r, err := Run(far, Profile{Type: "ramp", StartRPS: 10, PeakRPS: 100, DurationS: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Slowest.NetworkMs; math.Abs(got-80) > 1e-6 {
+		t.Errorf("the connection takes 80 ms, got %v", got)
+	}
+	// A cache answers most requests, so its database takes less of the average response.
+	cached := Graph{Nodes: []Node{node("u", Client, func(n *Node) { n.RPS = 10 }), node("c", Cache, func(n *Node) { n.HitRate, n.LatencyMs = 0.8, 1 }), node("db", Database, func(n *Node) { n.LatencyMs = 50 })},
+		Edges: []Edge{{From: "u", To: "c"}, {From: "c", To: "db"}}}
+	if r, _ = Run(cached, Profile{Type: "soak", PeakRPS: 1, DurationS: 5}); math.Abs(r.Slowest.Nodes["db"].WorkMs-10) > 0.01 {
+		t.Errorf("a fifth of requests spend 50 ms in the database, got %+v", r.Slowest.Nodes["db"])
+	}
+	// Overloaded, the time goes to waiting for the busy component.
+	r, _ = Run(monolith(100, 1), Profile{Type: "soak", PeakRPS: 400, DurationS: 30})
+	if app := r.Slowest.Nodes["app"]; app.WaitMs < 0.8*r.PeakLatencyMs {
+		t.Errorf("want most of %v ms spent waiting for the app, got %+v", r.PeakLatencyMs, app)
+	}
+}
+
+func TestWritesPassThroughCaches(t *testing.T) {
+	g := Graph{
+		Nodes:        []Node{node("u", Client, func(n *Node) { n.RPS = 100 }), node("cdn", CDN, func(n *Node) { n.HitRate = 0.9 }), node("app", Server, nil), node("c", Cache, func(n *Node) { n.HitRate = 0.8 }), node("db", Database, nil)},
+		Edges:        []Edge{{From: "u", To: "cdn"}, {From: "cdn", To: "app"}, {From: "app", To: "c"}, {From: "c", To: "db"}},
+		RequestTypes: []RequestType{{ID: "read", Weight: 80}, {ID: "write", Weight: 20, Writes: true}},
+	}
+	st := steady(t, g, 100)
+	for id, want := range map[string]float64{"app": 80*0.1 + 20, "c": 80*0.1 + 20, "db": 80*0.1*0.2 + 20} {
+		if got := st.Nodes[id].In; math.Abs(got-want) > 0.01 {
+			t.Errorf("%s: want %v req/s, got %v", id, want, got)
+		}
+	}
+	if read, write := st.Requests["read"].LatencyMs, st.Requests["write"].LatencyMs; write < 2*read {
+		t.Errorf("writes wait for the database every time: %v ms against %v ms for reads", write, read)
+	}
+}
+
+func TestHotShard(t *testing.T) {
+	split := func(shards int, hot float64) Graph { // shards of 500 req/s
+		g := monolith(100, 20)
+		g.Nodes[2].Shards, g.Nodes[2].HotShare = shards, hot
+		return g
+	}
+	if st := steady(t, split(4, 0), 1500); st.ErrorRate > 1e-9 || math.Abs(st.Nodes["db"].Util-0.75) > 1e-9 || st.Nodes["db"].LimitRPS != 2000 {
+		t.Errorf("four even shards take 2,000 req/s, got %+v", st.Nodes["db"])
+	}
+	st := steady(t, split(4, 0.5), 1500) // 750 req/s for one shard, 250 for each other
+	if db := st.Nodes["db"]; math.Abs(db.Util-1.5) > 1e-9 || math.Abs(db.OthersUtil-0.5) > 1e-9 || math.Abs(db.LimitRPS-1000) > 1e-6 {
+		t.Errorf("want the busiest shard at 150%%, the others at 50%% and room for 1,000 req/s, got %+v", db)
+	}
+	if want := 250.0 / 1500; math.Abs(st.ErrorRate-want) > 1e-3 {
+		t.Errorf("only what the busiest shard can't take fails: want %.3f, got %.3f", want, st.ErrorRate)
+	}
+	// Retries go back to the shard that failed.
+	g := split(4, 0.5)
+	g.Nodes[2].Retries = 3
+	if db := steady(t, g, 1500).Nodes["db"]; db.Util < 1.8 || math.Abs(db.OthersUtil-0.5) > 1e-6 {
+		t.Errorf("retries should load the busiest shard only, got %+v", db)
+	}
+	// Replicas and read replicas are per shard.
+	g = split(4, 0)
+	g.Nodes[2].Replicas, g.Nodes[2].ReadReplicas = 2, 1
+	if db := steady(t, g, 5900).Nodes["db"]; math.Abs(db.LimitRPS-6000) > 1 {
+		t.Errorf("4 shards of 2 + 1 replicas take 6,000 reads a second, got %v", db.LimitRPS)
+	}
+	// Below an even split there is no busiest shard, and only databases have shards.
+	if got, want := steady(t, split(4, 0.1), 1500), steady(t, split(4, 0), 1500); got.LatencyMs != want.LatencyMs {
+		t.Errorf("a share below 1/shards is an even split")
+	}
+	g = monolith(100, 1)
+	g.Nodes[1].Shards = 10
+	if st := steady(t, g, 200); math.Abs(st.Nodes["app"].Util-200.0/300) > 1e-9 {
+		t.Errorf("servers have no shards, got %+v", st.Nodes["app"])
+	}
+}
+
+func TestReportAveragesUsage(t *testing.T) {
+	g := monolith(100, 1)
+	g.Nodes[1].MaxReplicas, g.Nodes[1].ScaleDelayS = 4, 1
+	r, err := Run(g, Profile{Type: "custom", DurationS: 100, Points: [][2]float64{{0, 100}, {50, 100}, {50.1, 900}, {100, 900}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(r.MeanIn["app"]-500) > 5 || math.Abs(r.MeanIn["u"]-500) > 5 {
+		t.Errorf("100 req/s for half the test and 900 for the other half is 500 on average, got %v", r.MeanIn)
+	}
+	if got := r.MeanReplicas["app"]; r.PeakReplicas["app"] != 4 || got < 2.2 || got > 2.6 {
+		t.Errorf("one replica for half the test and four for most of the rest, got %v on average", got)
+	}
+}
+
+func TestReportShowsWorkLostAfterQueues(t *testing.T) {
+	g := Graph{
+		Nodes:        []Node{node("u", Client, nil), node("q", Queue, func(n *Node) { n.Capacity = 600 }), node("w", Server, nil)}, // workers take 300 req/s
+		Edges:        []Edge{{From: "u", To: "q"}, {From: "q", To: "w"}},
+		RequestTypes: []RequestType{{ID: "o", Label: "Order", Weight: 1, QueueableShare: 1}},
+	}
+	r, err := Run(g, Profile{Type: "soak", PeakRPS: 600, DurationS: 120})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.MaxErrorRate != 0 || math.Abs(r.LostQueued-0.5) > 0.03 {
+		t.Errorf("users see no failures, but half of the orders are lost: got %.2f and %.2f", r.MaxErrorRate, r.LostQueued)
+	}
+	g.Nodes[1].Capacity = 200
+	if r, _ = Run(g, Profile{Type: "soak", PeakRPS: 600, DurationS: 60}); r.LostQueued != 0 || math.Abs(r.LeftInQueues-24000) > 500 {
+		t.Errorf("400 orders a second stay behind for a minute: got %.0f, and lost %.2f", r.LeftInQueues, r.LostQueued)
+	}
+	g.RequestTypes = nil // users wait for the workers, so they see these failures
+	g.Nodes[1].Capacity = 600
+	if r, _ = Run(g, Profile{Type: "soak", PeakRPS: 600, DurationS: 60}); r.LostQueued != 0 || r.MaxErrorRate < 0.4 {
+		t.Errorf("want visible failures only, got %.2f and %.2f", r.MaxErrorRate, r.LostQueued)
 	}
 }

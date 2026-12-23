@@ -1,9 +1,13 @@
 import { useState } from 'react'
 import type { Edge } from '@xyflow/react'
 import { latencyOf, wholeNumbers, type SysNode } from './design'
+import { listPrice, nodeCost } from './cost'
 import { providerOf, serviceById } from './services'
-import type { Catalog, NodeParams, NodeState } from './sim'
-import { fmt, Glyph } from './SysNode'
+import type { Catalog, NodeParams, NodeState, TimeSpent } from './sim'
+import { fmt, ms } from './format'
+import { Glyph } from './SysNode'
+import { shareText, timeRows } from './timeSpent'
+import { TimeSpentChart } from './TimeSpentChart'
 
 // placeholder marks fields where 0 means "off" or "default": they show empty instead of 0.
 type Field = { key: keyof NodeParams; label: string; hint: string; min: number; max: number; step: number; pct?: boolean; placeholder?: string }
@@ -19,7 +23,11 @@ const fields: Record<string, Field[]> = {
     { key: 'hitRate', label: 'Hit rate', hint: 'share of requests answered without the database', min: 0, max: 1, step: 0.05, pct: true },
     { key: 'warmupS', label: 'Warm-up time', hint: 'seconds an empty cache takes to reach its hit rate; restarts empty it', min: 0, max: 3600, step: 5, placeholder: 'always warm' },
   ],
-  database: [{ key: 'readReplicas', label: 'Read replicas', hint: 'extra copies that serve reads only; writes still go to the primary', min: 0, max: 100, step: 1, placeholder: '0' }],
+  database: [
+    { key: 'readReplicas', label: 'Read replicas', hint: 'extra copies that serve reads only; writes still go to the primary', min: 0, max: 100, step: 1, placeholder: '0' },
+    { key: 'shards', label: 'Shards', hint: 'parts the data is split into, each with its own replicas and read replicas', min: 0, max: 1000, step: 1, placeholder: '1' },
+    { key: 'hotShare', label: 'Requests on the busiest shard', hint: 'percent of requests; raise it when one customer or key gets most of the traffic', min: 0, max: 1, step: 0.05, pct: true, placeholder: 'even split' },
+  ],
   pubsub: [{ key: 'maxBacklog', label: 'Buffer size', hint: 'messages held before new ones are rejected', min: 0, max: 1e7, step: 100 }],
   cdn: [
     { key: 'hitRate', label: 'Hit rate', hint: 'share of requests answered at the edge, without your servers', min: 0, max: 1, step: 0.05, pct: true },
@@ -41,23 +49,34 @@ const fields: Record<string, Field[]> = {
   queue: [{ key: 'maxBacklog', label: 'Buffer size', hint: 'messages held before new ones are rejected', min: 0, max: 1e7, step: 100 }],
 }
 
-export function Inspector({ node, edge, live, catalog, onChange, onDelete, onEdgeLatency, onGroupLatency }: {
+export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalog, onChange, onDelete, onEdgeLatency, onGroupLatency }: {
   node: SysNode | undefined
   edge?: Edge
   onEdgeLatency: (ms: number) => void
   onGroupLatency: (ms: number) => number // returns how many connections changed
   catalog: Catalog
   live: NodeState | undefined
+  time: TimeSpent | undefined
+  labelOf: (id: string) => string
+  onHighlight: (id: string) => void
   onChange: (patch: Partial<NodeParams>) => void
   onDelete: () => void
 }) {
   if (!node && edge) return <EdgeInspector edge={edge} onChange={onEdgeLatency} />
   if (!node) {
     return (
-      <div className="panel__empty">
-        <p>Select a component to tune it.</p>
-        <p>Drag from a right or bottom output to a left or top input to send traffic. Press Delete to remove what's selected.</p>
-      </div>
+      <>
+        <div className="panel__empty">
+          <p>Select a component to tune it.</p>
+          <p>Drag from a right or bottom output to a left or top input to send traffic. Press Delete to remove what's selected.</p>
+        </div>
+        {time && timeRows(time, labelOf).length > 0 && (
+          <section aria-label="Where the time goes now">
+            <h3 className="result__sub">Where a request's time goes now</h3>
+            <TimeSpentChart time={time} labelOf={labelOf} onPick={onHighlight} />
+          </section>
+        )}
+      </>
     )
   }
   const d = node.data
@@ -82,6 +101,7 @@ export function Inspector({ node, edge, live, catalog, onChange, onDelete, onEdg
     ['Autoscaling', fields.autoscale],
   ]
   const degraded = d.degraded ?? 0
+  const spent = time && timeRows(time, labelOf, Infinity).find((r) => r.id === node.id)
 
   return (
     <div className="inspector">
@@ -134,13 +154,17 @@ export function Inspector({ node, edge, live, catalog, onChange, onDelete, onEdg
           })}
         </fieldset>
       ))}
+      {d.kind !== 'client' && <PriceFields key={node.id} node={d} onChange={onChange} />}
       {live && d.kind !== 'client' && (
         <dl className="inspector__live">
           <dt>Arriving</dt><dd>{fmt(live.in)} req/s</dd>
           <dt>Served</dt><dd>{fmt(live.out)} req/s</dd>
           <dt>Waiting</dt><dd>{fmt(live.backlog)}</dd>
           {live.inProgress !== undefined && <><dt>In progress</dt><dd>{fmt(live.inProgress)}{!!d.maxConcurrent && ` of ${fmt(d.maxConcurrent * live.replicas * (1 - (live.degraded ?? 0)))}`}</dd></>}
+          {live.othersUtil !== undefined && <><dt>Busiest shard</dt><dd>{Math.round(live.util * 100)}%</dd><dt>Other shards</dt><dd>{Math.round(live.othersUtil * 100)}% each</dd></>}
           <dt>Latency here</dt><dd>{Math.round(live.latencyMs)} ms</dd>
+          {spent && <><dt>Part of a response</dt><dd>{ms(spent.ms)} · {shareText(spent.share)}</dd></>}
+          <dt>Cost now</dt><dd>${fmt(nodeCost(d, { rps: live.in, replicas: live.replicas }))} /mo</dd>
           <dt>Replicas now</dt><dd>{live.replicas}</dd>
           {!!live.retried && live.retried > 0.5 && <><dt>Retries</dt><dd>{fmt(live.retried)} req/s</dd></>}
           {live.hitRate !== undefined && <><dt>Hit rate now</dt><dd>{Math.round(live.hitRate * 100)}%</dd></>}
@@ -149,6 +173,26 @@ export function Inspector({ node, edge, live, catalog, onChange, onDelete, onEdg
       )}
       <button className="btn btn--quiet" onClick={onDelete}>Remove {d.label}</button>
     </div>
+  )
+}
+
+// PriceFields shows the list price and lets people enter what they pay instead.
+function PriceFields({ node, onChange }: { node: NodeParams; onChange: (patch: Partial<NodeParams>) => void }) {
+  const list = listPrice(node)
+  const field = (key: 'pricePerMonth' | 'pricePerMillion', label: string, usual = 0) => (
+    <label className="field">
+      <span className="field__label">{label}</span>
+      <input type="number" min={0} max={1e6} step="any" placeholder={`${Number(usual.toPrecision(3))}`} value={node[key] ?? ''}
+        onChange={(e) => onChange({ [key]: e.target.value === '' ? undefined : Math.min(1e6, Math.max(0, Number(e.target.value) || 0)) })} />
+    </label>
+  )
+  return (
+    <fieldset className="inspector__group">
+      <legend className="field__label">Price in USD</legend>
+      {field('pricePerMonth', 'Each replica, per month', list.month)}
+      {field('pricePerMillion', 'Per million requests', list.million)}
+      <span className="field__hint">List price: {list.basis}. Enter your own to replace it. Storage and data transfer aren't included.</span>
+    </fieldset>
   )
 }
 

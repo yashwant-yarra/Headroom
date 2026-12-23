@@ -50,7 +50,12 @@ type Node struct {
 	BreakerCooldownS float64 `json:"breakerCooldownS,omitempty"` // seconds the breaker stays open; 0 means 10
 	WarmupS          float64 `json:"warmupS,omitempty"`          // cache and CDN: seconds from empty to full hit rate; 0 means always warm
 	ReadReplicas     int     `json:"readReplicas,omitempty"`     // database: replicas that serve reads only
+	Shards           int     `json:"shards,omitempty"`           // database: parts the data is split into, each with its own replicas; 0 means 1
+	HotShare         float64 `json:"hotShare,omitempty"`         // database: share of requests that go to the busiest shard; an even split unless above 1/shards
 	MaxConcurrent    int     `json:"maxConcurrent,omitempty"`    // server: requests one replica holds at once, waiting on dependencies included; 0 means no limit
+
+	PricePerMonth   *float64 `json:"pricePerMonth,omitempty"`   // USD a replica costs each month; display only, nil means list price
+	PricePerMillion *float64 `json:"pricePerMillion,omitempty"` // USD per million requests; display only, nil means list price
 }
 
 type Edge struct {
@@ -111,7 +116,9 @@ func (g Graph) Validate() error {
 			"maxReplicas": {float64(n.MaxReplicas), 1000}, "targetUtil": {n.TargetUtil, 1}, "scaleDelayS": {n.ScaleDelayS, 600},
 			"breakerThreshold": {n.BreakerThreshold, 1}, "breakerCooldownS": {n.BreakerCooldownS, 600},
 			"warmupS": {n.WarmupS, 3600}, "readReplicas": {float64(n.ReadReplicas), 100},
+			"shards": {float64(n.Shards), 1000}, "hotShare": {n.HotShare, 1},
 			"maxConcurrent": {float64(n.MaxConcurrent), 1e6},
+			"pricePerMonth": {price(n.PricePerMonth), 1e6}, "pricePerMillion": {price(n.PricePerMillion), 1e6},
 		} {
 			if math.IsNaN(v.v) || v.v < 0 || v.v > v.max {
 				return fmt.Errorf("node %q: %s out of range [0, %g]", n.ID, name, v.max)
@@ -218,4 +225,11 @@ func topoOrder(g Graph) ([]int, error) {
 		return nil, errors.New("graph has a cycle; requests must flow one way")
 	}
 	return order, nil
+}
+
+func price(usd *float64) float64 {
+	if usd == nil {
+		return 0
+	}
+	return *usd
 }

@@ -25,8 +25,12 @@ export type NodeParams = {
   breakerCooldownS?: number
   warmupS?: number
   readReplicas?: number
+  shards?: number // database: parts the data is split into, each with its own replicas
+  hotShare?: number // database: share of requests that go to the busiest shard
   maxConcurrent?: number // server: requests one replica holds at once
   service?: string // cloud service this stands for, e.g. "aws.sqs"
+  pricePerMonth?: number // USD per replica, instead of the list price
+  pricePerMillion?: number // USD per million requests, instead of the list price
   width?: number // group boxes only
   height?: number
 }
@@ -45,9 +49,11 @@ export type RequestType = {
 export type Graph = { nodes: GraphNode[]; edges: GraphEdge[]; requestTypes?: RequestType[] }
 
 export type NodeState = { in: number; out: number; util: number; backlog: number; dropped: number; latencyMs: number; replicas: number; retried?: number
-  inProgress?: number; limitRps?: number; atLimit?: boolean; breakerOpen?: boolean; hitRate?: number; degraded?: number }
+  inProgress?: number; limitRps?: number; atLimit?: boolean; breakerOpen?: boolean; hitRate?: number; degraded?: number; othersUtil?: number }
 export type RequestMetrics = { rps: number; throughput: number; errorRate: number; latencyMs: number; p95Ms: number; p99Ms: number }
 export type RequestStats = RequestMetrics & { synchronous?: RequestMetrics; queueable?: RequestMetrics }
+// Where the average response time goes. The parts add up to it.
+export type TimeSpent = { nodes: Record<string, { workMs: number; waitMs?: number }>; networkMs?: number }
 export type SimState = {
   t: number
   clientRps: number
@@ -59,6 +65,7 @@ export type SimState = {
   nodes: Record<string, NodeState>
   edgeFlow: number[]
   requests?: Record<string, RequestStats>
+  time?: TimeSpent
 }
 
 declare global {
@@ -104,8 +111,16 @@ export function step(dt: number): SimState | null {
   return s ? JSON.parse(s) : null
 }
 
-export type Outage = { node: string; atS: number; forS: number }
-export type Profile = { type: 'ramp' | 'spike' | 'soak'; startRps: number; peakRps: number; durationS: number; outage?: Outage }
+// The component is down unless lost (share of capacity) or slower (times longer per request) says it only struggles.
+export type Outage = { node: string; atS: number; forS: number; lost?: number; slower?: number }
+export type Profile = {
+  type: 'ramp' | 'spike' | 'soak' | 'day' | 'custom'
+  startRps: number
+  peakRps: number
+  durationS: number
+  outages?: Outage[]
+  points?: [number, number][] // custom traffic: seconds and req/s
+}
 export type RequestSummary = {
   peakRps: number
   maxErrorRate: number
@@ -132,8 +147,13 @@ export type Report = {
   maxErrorRate: number
   peakLatencyMs: number
   peakP99Ms: number
+  slowest?: TimeSpent & { atS: number; rps: number; latencyMs: number } // when responses took longest
   peakReplicas?: Record<string, number>
+  meanReplicas?: Record<string, number>
+  meanIn?: Record<string, number>
   atLimit?: string[] // servers that held as many requests at once as they can
+  lostQueued?: number // share of queued work that failed later, after users had their answer
+  leftInQueues?: number // requests still waiting at the end
   finalLatencyMs: number
   finalThroughput: number
   requestTypes?: RequestReport[]

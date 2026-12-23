@@ -24,7 +24,7 @@ func (s *slots) admit(limit, ownMs, dt float64) float64 {
 		// Sending more slows the dependencies, which leaves fewer slots, and the other way
 		// round. When calls are quicker than dt that would swing back and forth, so move only
 		// part of the way from the last rate.
-		rps = s.rps + (rps-s.rps)*each/(each+dt)
+		rps = s.rps + (rps-s.rps)*each/(each+min(dt, tick))
 	}
 	return rps
 }

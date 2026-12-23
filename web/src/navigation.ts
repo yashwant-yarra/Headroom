@@ -20,12 +20,20 @@ export function systemDesignURL({ pathname, search, hash }: Pick<Location, 'path
   return pathname === SYSTEM_DESIGN_PATH || isLegacyShare ? SYSTEM_DESIGN_PATH + search + hash : null
 }
 
-// linkedDesign is the packed design in a share link's hash.
+// A share link's hash holds a packed design (d), a challenge somebody made (c), or a challenge and
+// the visitor's own work on it.
 export const linkedDesign = (hash: string) => new URLSearchParams(hash.slice(1)).get('d')
+export const linkedChallenge = (hash: string) => new URLSearchParams(hash.slice(1)).get('c')
 
-// changesDesign reports whether moving between two addresses asks for another shared design.
-export const changesDesign = (before: string, after: string) =>
-  linkedDesign(new URL(before).hash) !== linkedDesign(new URL(after).hash)
+export const shareHash = (design: string | null, challenge: string | null = null) =>
+  `#${[challenge && `c=${encodeURIComponent(challenge)}`, design && `d=${encodeURIComponent(design)}`].filter(Boolean).join('&')}`
+
+export const challengeLink = (challenge: string) => SYSTEM_DESIGN_PATH + shareHash(null, challenge)
+
+export const sameShare = (a: string, b: string) => linkedDesign(a) === linkedDesign(b) && linkedChallenge(a) === linkedChallenge(b)
+
+// changesDesign reports whether moving between two addresses asks for something else that was shared.
+export const changesDesign = (before: string, after: string) => !sameShare(new URL(before).hash, new URL(after).hash)
 
 export function challengeURL(id: string): string {
   return `${SYSTEM_DESIGN_PATH}?${new URLSearchParams({ challenge: id })}`

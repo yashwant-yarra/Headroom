@@ -33,11 +33,11 @@ type EdgeLatency = Route & { ms: number }
 export const latencyOf = (e: Edge) => (e.data?.latencyMs as number | undefined) ?? 0
 
 // Keep topology separate from optional port placement for older links and the connector.
-type Packed = { n: [string, NodeParams, number, number][]; e: [string, string][]; r: number; q?: RequestType[]; h?: EdgePlacement[]; l?: EdgeLatency[]; o?: Slo }
+export type Packed = { n: [string, NodeParams, number, number][]; e: [string, string][]; r: number; q?: RequestType[]; h?: EdgePlacement[]; l?: EdgeLatency[]; o?: Slo }
 
 export const pack = (d: Design) => compressToEncodedURIComponent(JSON.stringify(toPacked(d)))
 
-function toPacked(d: Design): Packed {
+export function toPacked(d: Design): Packed {
   const placements = d.edges.flatMap(({ source, target, sourceHandle, targetHandle }) => {
     const bottom = sourceHandle === 'bottom'
     const top = targetHandle === 'top'
@@ -83,7 +83,7 @@ const paramTypes: Record<keyof NodeParams, 'string' | 'number'> = {
   kind: 'string', label: 'string', service: 'string', rps: 'number', capacity: 'number', replicas: 'number', latencyMs: 'number',
   hitRate: 'number', maxBacklog: 'number', degraded: 'number', timeoutMs: 'number', retries: 'number', maxReplicas: 'number',
   targetUtil: 'number', scaleDelayS: 'number', breakerThreshold: 'number', breakerCooldownS: 'number', warmupS: 'number',
-  readReplicas: 'number', maxConcurrent: 'number', width: 'number', height: 'number',
+  readReplicas: 'number', shards: 'number', hotShare: 'number', maxConcurrent: 'number', pricePerMonth: 'number', pricePerMillion: 'number', width: 'number', height: 'number',
 }
 
 // validParams checks field types only, so nothing on the canvas can crash on them; the engine checks ranges.
@@ -95,7 +95,8 @@ function validParams(data: NodeParams): boolean {
   })
 }
 
-function fromPacked(p: Packed, catalog: Catalog): Design | null {
+// fromPacked is the trust boundary for designs read from links and files.
+export function fromPacked(p: Packed, catalog: Catalog): Design | null {
   if (!p || typeof p !== 'object') return null
   try {
     if (!Array.isArray(p.n) || !Array.isArray(p.e) || !Number.isFinite(p.r) || p.r < 0 || p.r > 1e6) return null
@@ -211,9 +212,9 @@ export function reaches(edges: Edge[], from: string, to: string): boolean {
 }
 
 // Settings the engine reads as whole numbers.
-export const wholeNumbers = new Set<string>(['replicas', 'maxReplicas', 'retries', 'readReplicas', 'maxConcurrent'])
+export const wholeNumbers = new Set<string>(['replicas', 'maxReplicas', 'retries', 'readReplicas', 'shards', 'maxConcurrent'])
 
-const limits: Record<string, number> = { capacity: 1e7, replicas: 1000, latencyMs: 1e4, hitRate: 1, maxBacklog: 1e7, maxReplicas: 1000, retries: 10, timeoutMs: 1e5, breakerThreshold: 1, readReplicas: 100, maxConcurrent: 1e6 }
+const limits: Record<string, number> = { capacity: 1e7, replicas: 1000, latencyMs: 1e4, hitRate: 1, maxBacklog: 1e7, maxReplicas: 1000, retries: 10, timeoutMs: 1e5, breakerThreshold: 1, readReplicas: 100, shards: 1000, maxConcurrent: 1e6 }
 
 // applyChanges applies AI-proposed changes, skipping any that don't fit the current graph.
 export function applyChanges(

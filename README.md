@@ -13,14 +13,17 @@ Choose **System Design** from the home page to open the simulator. The home page
 - **Mix request types.** In the Traffic tab, name the requests, set their relative weights and choose the connections each type uses at a branch. The Mixed reads and writes example sends 80% of traffic through a cache and 20% straight to the same database.
 - **Queue part of a request type.** Set its queueable share and choose any route overrides in the Traffic tab. The Checkout with queueable orders example sends 75% of orders through a queue and 25% to the workers directly.
 - **Break things on purpose.** Mark a component Degraded or Down and watch load balancers route around it, or set caller timeouts and retries and watch a retry storm build. Turn on autoscaling to see replicas arrive after a delay, add a circuit breaker to stop a retry storm, or let a cold cache warm up and watch the database take the hit. Limit how many requests a server holds at once, then slow its database down and watch the server fill up. Chaos mode takes random components down in the live preview.
-- **Model the network and the data tier.** Put latency on a connection, or on every connection leaving a group box to make it a region. Give a database read replicas and mark which request types write.
-- **Run a load test.** Ramp, spike or hold traffic for up to 10 minutes on the server, optionally taking one component down partway through. The report shows where the design tops out, which component maxes out first, when requests start failing, p99 latency, and how far autoscaling went.
+- **Model the network and the data tier.** Put latency on a connection, or on every connection leaving a group box to make it a region. Give a database read replicas, split it into shards with one busier than the rest, and mark which request types write.
+- **Run a load test.** Ramp, spike or hold traffic, follow a whole day from its quietest hour to its busiest, or replay traffic you recorded, pasted or from a CSV file. Tests last up to 24 hours of simulated time and take a second or so. Add failures to see how the design copes: a component can go down, slow down or lose part of its capacity, and several can follow or overlap. The report shows where the design tops out, which component maxes out first, when requests start failing, p99 latency, and how far autoscaling went. It also shows work that failed after a queue had accepted it, and what was still waiting in queues at the end, which users of the system wouldn't see.
+- **See where the time goes.** The live preview and each report split the average response time by component, into working and waiting in line, with time on the network as its own part.
 - **Set targets and compare.** Give the design targets for p99, failures and monthly cost, and each load test shows pass or fail. Pin a result as a baseline, change the design, and run again to see the difference on the same chart.
-- **Take a challenge.** Pick one from the examples menu, such as scaling the monolith to 2,000 req/s under $1,500 a month, and pass its load test. Users have to reach a database, and components keep their standard capacity, latency and hit rate.
-- **Read the cost.** A rough monthly cost, from list prices per replica, sits next to latency (average and p99) and failure rate.
+- **Find the cheapest design.** Headroom tries different numbers of replicas, read replicas and shards, a cache in front of each database, autoscaling and queue sizes, and keeps the cheapest that meets your targets in your load test, with room for extra traffic. If nothing does, it says what is in the way.
+- **Take a challenge.** Pick one of ten from the examples menu, such as scaling the monolith to 2,000 req/s under $1,500 a month, riding out a slow database or clearing a rush of orders, and pass its load test. Users have to reach a database, whatever is going to fail has to stay in use, and components keep their standard capacity, latency and hit rate.
+- **Make a challenge.** Under **Make this a challenge** in the Load test tab, share a design with its load test and targets by link. Headroom first checks that the design misses its targets, and says whether its own search found an answer. The link holds the whole challenge, so nothing is stored on a server.
+- **Read the cost.** An estimated monthly cost sits next to latency (average and p99) and failure rate.
 - **Ask Claude or ChatGPT on your own plan.** Add Headroom as a connector once, then press Ask Claude or Ask ChatGPT. The assistant load-tests your design, tries a fix, and sends back a link that opens the fixed design.
 - **Or ask here with your own Anthropic API key.** Claude reads the design and the load-test report, names the bottleneck, and proposes concrete changes. Apply one and the test re-runs so you can see if it worked.
-- **Share it.** A design fits in a link, or export it as a JSON file and import it later. Your work also autosaves in the browser. Opening someone's link leaves that work alone: edits to a shared design are kept in the link itself, and **Open my draft** returns to yours. Undo with Ctrl+Z, redo with Ctrl+Shift+Z or Ctrl+Y, and duplicate the selected component with Ctrl+D.
+- **Share it.** A design fits in a link. **Export** saves it as a report to read or print, with a picture, the latest load test, targets, settings and costs, as an image, or as a JSON file to import later. Your work also autosaves in the browser. Opening someone's link leaves that work alone: edits to a shared design are kept in the link itself, and **Open my draft** returns to yours. Undo with Ctrl+Z, redo with Ctrl+Shift+Z or Ctrl+Y, and duplicate the selected component with Ctrl+D.
 
 ## How it works
 
@@ -29,7 +32,7 @@ One simulation engine in Go (`engine/`) runs in two places:
 - **In the browser**, compiled to WebAssembly, for the live preview at 10 ticks per second.
 - **On the server**, natively, for load tests.
 
-The live preview and load tests use the same model. The preview follows your traffic controls, while a load test starts fresh and follows the chosen profile.
+The live preview and load tests use the same model. The preview follows your traffic controls, while a load test starts fresh and follows the chosen profile. Tests over 10 minutes take longer steps while little changes and 0.1 s steps around failures and scaling. Their chart shows the worst moment of each stretch, so a short failure in a long day stays visible.
 
 The model is deliberately simple, so it's easy to reason about:
 - A component's capacity is req/s per replica times its replicas.
@@ -38,16 +41,20 @@ The model is deliberately simple, so it's easy to reason about:
 - Clients, load balancers, API gateways, rate limiters and queues split traffic across their outputs. Servers call every dependency, and pub/sub topics deliver every message to each subscriber.
 - A rate limiter has no buffer: it rejects everything above its limit at once.
 - A down component has no capacity. Splitting components skip down targets while another is up.
+- A slowed component keeps the same workers. Each request occupies one for longer, so it also serves fewer.
 - Callers give up after a component's timeout, and retry failed calls as many times as its retries allow, which adds load while it struggles.
 - Autoscaling adds replicas, up to a maximum, once utilization has stayed above the target for the scale delay. It removes them one at a time when utilization stays below half the target.
 - A circuit breaker opens once more than its threshold of calls fail. Callers then fail 90% of calls at once and send the rest as probes until the cooldown ends.
 - A cache with a warm-up time starts empty and reaches its hit rate over that time. An outage empties it again.
 - Connection latency adds to every request that crosses it.
 - Read replicas add read-only capacity to a database. Request types marked as writes use only the primary.
+- A database can be split into shards, each with its own replicas and read replicas. Requests spread evenly unless you say what share the busiest shard gets. That shard then fills up first, and its utilization is the one shown.
 - Service times vary: base latency is an average, and 1 request in 100 takes over 4.6 times as long even when nothing is busy. p95 and p99 include this.
 - A server can have a limit on requests at once, like a thread pool. Each request counts until every component it calls has answered, so a slow database can fill up the servers that call it. Timeouts and circuit breakers free them sooner. There is no limit unless you set one.
-- Capacities, latencies and prices are typical figures. For answers about a real system, enter your own measurements.
-- Caches and CDNs answer their hit rate and forward the misses. Queues trade errors for delay.
+- AWS, Google Cloud and Azure services cost their list price per replica and per million requests, from December 2026 (`web/src/prices.ts`). Everything else costs what is typical for its kind. You can set your own price on any component. Storage and data transfer aren't included.
+- Capacities, latencies and prices are typical figures. For answers about a real system, open **Match a real load test** in the Load test tab and paste what you measured: traffic, latency and failures. Headroom finds the capacity and base latency that explain it, says how sure it can be, and shows what it expects next to what you measured (`engine/fit.go`).
+- The cheapest design is found by running your load test on dozens of designs (`engine/cheapest.go`). The search never changes what one replica can do, nor base latencies, timeouts or outside services. Work that fails after a queue accepted it counts as failed, and queues have to catch up by the end of the test unless your design already meets the targets without that.
+- Caches and CDNs answer their hit rate and forward the misses. Request types marked as writes always pass through to what is behind them. Queues trade errors for delay.
 - Synchronous throughput estimates how many requests offered in a tick complete along their required paths. Fan-out estimates assume independent dependency outcomes.
 - Queueable traffic responds when its first queue or pub/sub topic accepts it. A full queue rejects new arrivals while previously accepted work continues to drain. A path without a queue or topic uses the standard response timing.
 - The live preview and load tests use the saved request mix. Request types share each component's capacity and backlog. Load-test reports show peak traffic, response latency, failure rate, and ending throughput for synchronous and queueable traffic.

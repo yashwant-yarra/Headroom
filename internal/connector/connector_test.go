@@ -239,6 +239,22 @@ func TestToolsOverMCP(t *testing.T) {
 	if test.Report.Profile.PeakRPS != 0 || test.Report.FinalThroughput != 0 {
 		t.Fatalf("zero-load test returned %+v", test.Report)
 	}
+	call("run_load_test", map[string]any{"link": monolith, "profile": map[string]any{"type": "soak", "peakRps": 100, "outages": []map[string]any{
+		{"node": "db", "atS": 10, "forS": 10, "slower": 3}, {"node": "app", "atS": 40, "forS": 5}}}}, &test)
+	if test.Report.MaxErrorRate < 0.99 || len(test.Report.Profile.Outages) != 2 || test.Report.Profile.Outages[0].Slower != 3 {
+		t.Fatalf("test with failures returned %+v", test.Report)
+	}
+	call("run_load_test", map[string]any{"link": monolith, "profile": map[string]any{"type": "day", "outages": []map[string]any{{"node": "app", "atS": 50000, "forS": 60}}}}, &test)
+	if p := test.Report.Profile; p.DurationS != 86400 || p.StartRPS != 200 || p.PeakRPS != 600 || len(test.Report.Series) != 30 {
+		t.Fatalf("a day returned %+v with %d samples", p, len(test.Report.Series))
+	}
+	if !slices.ContainsFunc(test.Report.Series, func(s engine.Sample) bool { return s.ErrorRate > 0.99 }) {
+		t.Fatal("a minute's failure should show in a day's samples")
+	}
+	call("run_load_test", map[string]any{"link": monolith, "profile": map[string]any{"type": "custom", "points": [][2]float64{{0, 50}, {40, 250}, {90, 100}}}}, &test)
+	if p := test.Report.Profile; p.DurationS != 90 || p.StartRPS != 50 || p.PeakRPS != 250 || p.Points != nil {
+		t.Fatalf("custom traffic returned %+v", p)
+	}
 
 	var fix FixOut
 	call("apply_fixes", map[string]any{"link": monolith, "changes": []ai.Change{{Op: "set_param", NodeID: "app", Field: "replicas", Value: 3}}}, &fix)
@@ -319,6 +335,7 @@ func TestEdgeLatencyAndTargetsSurviveConnectorEdits(t *testing.T) {
 	}
 	d.latencies = []edgeLatency{{From: "app", To: "db", Ms: 80}}
 	d.slo = json.RawMessage(`{"p99Ms":300}`)
+	d.Nodes[2].Params.HotShare = 0.4
 	if g := d.Graph(); g.Edges[1].LatencyMs != 80 {
 		t.Fatalf("graph edges %+v", g.Edges)
 	}
@@ -328,8 +345,10 @@ func TestEdgeLatencyAndTargetsSurviveConnectorEdits(t *testing.T) {
 		{Op: "set_param", NodeID: "db", Field: "breakerThreshold", Value: 0.3},
 		{Op: "set_param", NodeID: "app", Field: "maxConcurrent", Value: 199.6},
 		{Op: "set_param", NodeID: "app", Field: "maxConcurrent", Value: 2e6}, // over the maximum
+		{Op: "set_param", NodeID: "db", Field: "shards", Value: 3.6},
+		{Op: "set_param", NodeID: "db", Field: "shards", Value: 5000}, // over the maximum
 	})
-	if skipped != 1 {
+	if skipped != 2 {
 		t.Fatalf("skipped %d", skipped)
 	}
 	link, err := fixed.Encode()
@@ -344,7 +363,7 @@ func TestEdgeLatencyAndTargetsSurviveConnectorEdits(t *testing.T) {
 	if !slices.Equal(reopened.latencies, want) || string(reopened.slo) != `{"p99Ms":300}` {
 		t.Fatalf("latencies %v, slo %s", reopened.latencies, reopened.slo)
 	}
-	if p := reopened.Nodes[2].Params; p.ReadReplicas != 2 || p.BreakerThreshold != 0.3 {
+	if p := reopened.Nodes[2].Params; p.ReadReplicas != 2 || p.BreakerThreshold != 0.3 || p.Shards != 4 || p.HotShare != 0.4 {
 		t.Fatalf("db params %+v", p)
 	}
 	if p := reopened.Nodes[1].Params; p.MaxConcurrent != 200 {

@@ -67,7 +67,7 @@ func TestLoadTestRejectsBadInput(t *testing.T) {
 	if code, out := post(t, ts, "/api/loadtest", cycle, nil); code != 400 || !strings.Contains(out["error"].(string), "cycle") {
 		t.Fatalf("got %d %v", code, out)
 	}
-	if code, _ := post(t, ts, "/api/loadtest", `{"graph":`+graph+`,"profile":{"type":"ramp","peakRps":1,"durationS":9999}}`, nil); code != 400 {
+	if code, _ := post(t, ts, "/api/loadtest", `{"graph":`+graph+`,"profile":{"type":"ramp","peakRps":1,"durationS":99999}}`, nil); code != 400 {
 		t.Fatalf("long duration should be rejected, got %d", code)
 	}
 }
@@ -151,12 +151,41 @@ func TestServesMCP(t *testing.T) {
 
 func TestLoadTestOutage(t *testing.T) {
 	ts := testServer(new(string))
-	body := `{"graph":` + graph + `,"profile":{"type":"soak","peakRps":100,"durationS":20,"outage":{"node":"app","atS":5,"forS":5}}}`
+	body := `{"graph":` + graph + `,"profile":{"type":"soak","peakRps":100,"durationS":20,"outages":[{"node":"app","atS":5,"forS":5}]}}`
 	if code, out := post(t, ts, "/api/loadtest", body, nil); code != 200 || out["maxErrorRate"].(float64) < 0.99 {
 		t.Fatalf("outage should fail every request while the app is down, got %d %v", code, out)
 	}
-	bad := `{"graph":` + graph + `,"profile":{"type":"soak","peakRps":100,"durationS":20,"outage":{"node":"nope","atS":5,"forS":5}}}`
+	bad := `{"graph":` + graph + `,"profile":{"type":"soak","peakRps":100,"durationS":20,"outages":[{"node":"nope","atS":5,"forS":5}]}}`
 	if code, _ := post(t, ts, "/api/loadtest", bad, nil); code != 400 {
 		t.Fatalf("unknown outage node should be rejected, got %d", code)
+	}
+}
+
+func TestFitMeasurements(t *testing.T) {
+	ts := testServer(new(string))
+	rows := `[{"rps":50,"latencyMs":41},{"rps":100,"latencyMs":42},{"rps":190,"latencyMs":120,"errorRate":0},{"rps":300,"latencyMs":900,"errorRate":0.33}]`
+	code, out := post(t, ts, "/api/fit", `{"graph":`+graph+`,"node":"app","alone":true,"measurements":`+rows+`}`, nil)
+	if code != 200 || len(out["expected"].([]any)) != 4 || out["capacityHigh"].(float64) < 190 || out["capacityHigh"].(float64) > 215 {
+		t.Fatalf("got %d %v", code, out)
+	}
+	if code, out := post(t, ts, "/api/fit", `{"graph":`+graph+`,"node":"nope","measurements":`+rows+`}`, nil); code != 400 || out["error"] == "" {
+		t.Fatalf("got %d %v", code, out)
+	}
+}
+
+func TestCheapest(t *testing.T) {
+	ts := testServer(new(string))
+	body := func(p99 string) string {
+		return `{"options":[{"graph":` + graph + `,"prices":{"app":{"month":70,"million":0}}}],"profile":{"type":"ramp","startRps":0,"peakRps":1000,"durationS":30},"goals":{"p99Ms":` + p99 + `,"spare":0.2}}`
+	}
+	code, out := post(t, ts, "/api/cheapest", body("500"), nil)
+	if code != 200 || out["met"] != true || len(out["settings"].([]any)) != 1 {
+		t.Fatalf("got %d %v", code, out)
+	}
+	if n := out["settings"].([]any)[0].(map[string]any)["value"].(float64); n < 4 || n > 5 {
+		t.Errorf("1,200 req/s need 4 or 5 servers, got %v", n)
+	}
+	if code, out := post(t, ts, "/api/cheapest", body("-1"), nil); code != 400 || out["error"] == "" {
+		t.Fatalf("got %d %v", code, out)
 	}
 }

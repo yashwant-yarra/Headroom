@@ -292,6 +292,8 @@ func (d Design) Apply(changes []ai.Change) (Design, int) {
 				p.BreakerThreshold = v
 			case "readReplicas":
 				p.ReadReplicas = int(math.Round(min(v, 101)))
+			case "shards":
+				p.Shards = int(math.Round(min(v, 1001)))
 			case "maxConcurrent":
 				p.MaxConcurrent = int(math.Round(min(v, 1e6+1)))
 			default:
@@ -366,9 +368,12 @@ Explain what broke in plain sentences grounded in the numbers, then share the ne
 Size each fix so the bottleneck stays under 85% utilization at the peak traffic tested, and check it does not just move the bottleneck to the next node.`
 
 type ProfileIn struct {
-	Type      string   `json:"type,omitempty" jsonschema:"ramp (default), spike, or soak"`
+	Type      string   `json:"type,omitempty" jsonschema:"ramp (default), spike, soak, day (one day, from the design's traffic at its quietest to peakRps at its busiest and back) or custom (follow points)"`
 	PeakRPS   *float64 `json:"peakRps,omitempty" jsonschema:"total requests per second at the peak; default 3x the design's traffic"`
-	DurationS *float64 `json:"durationS,omitempty" jsonschema:"seconds to simulate, up to 600; default 60"`
+	DurationS *float64 `json:"durationS,omitempty" jsonschema:"seconds to simulate, up to 86400; default 60, a day 86400, or as long as the custom points"`
+
+	Points  [][2]float64    `json:"points,omitempty" jsonschema:"custom traffic: up to 1500 pairs of seconds and requests per second, in order of time and joined by straight lines"`
+	Outages []engine.Outage `json:"outages,omitempty" jsonschema:"up to 10 failures during the test: node is the component's id, atS the second it starts, forS how many seconds it lasts. The component is down, unless lost (share of capacity lost, 0..1) or slower (times longer each request takes, 1..100) says it only struggles."`
 }
 
 type TestIn struct {
@@ -384,7 +389,7 @@ type TestOut struct {
 
 type FixIn struct {
 	Link    string      `json:"link" jsonschema:"the Headroom share link to change"`
-	Changes []ai.Change `json:"changes" jsonschema:"op set_param: nodeId, field (capacity, replicas, latencyMs, hitRate, maxBacklog, maxReplicas, retries, timeoutMs, breakerThreshold, readReplicas or, on servers, maxConcurrent), value. op insert_between: kind (loadbalancer, gateway, ratelimiter, server, cache, cdn, queue, pubsub, database, search or storage), label, from, to of an existing edge. Fill unused fields with empty strings or 0."`
+	Changes []ai.Change `json:"changes" jsonschema:"op set_param: nodeId, field (capacity, replicas, latencyMs, hitRate, maxBacklog, maxReplicas, retries, timeoutMs, breakerThreshold, readReplicas, on databases shards, or on servers maxConcurrent), value. op insert_between: kind (loadbalancer, gateway, ratelimiter, server, cache, cdn, queue, pubsub, database, search or storage), label, from, to of an existing edge. Fill unused fields with empty strings or 0."`
 	Profile *ProfileIn  `json:"profile,omitempty" jsonschema:"the same traffic you tested before; omit for the default ramp"`
 }
 
@@ -398,20 +403,32 @@ type FixOut struct {
 
 func profile(p *ProfileIn, designRPS float64) engine.Profile {
 	out := engine.Profile{Type: "ramp", PeakRPS: min(1e6, max(10, 3*designRPS)), DurationS: 60}
-	if p != nil {
-		if p.Type != "" {
-			out.Type = p.Type
-		}
-		if p.PeakRPS != nil {
-			out.PeakRPS = *p.PeakRPS
-		}
-		if p.DurationS != nil {
-			out.DurationS = *p.DurationS
-		}
+	if p == nil {
+		return out
+	}
+	if p.Type != "" {
+		out.Type = p.Type
 	}
 	if out.Type != "ramp" {
 		out.StartRPS = designRPS
 	}
+	switch {
+	case out.Type == "day":
+		out.DurationS = 86400
+	case out.Type == "custom" && len(p.Points) > 0:
+		out.Points, out.DurationS = p.Points, max(1, p.Points[len(p.Points)-1][0])
+		out.StartRPS, out.PeakRPS = p.Points[0][1], p.Points[0][1]
+		for _, at := range p.Points {
+			out.StartRPS, out.PeakRPS = min(out.StartRPS, at[1]), max(out.PeakRPS, at[1])
+		}
+	}
+	if p.PeakRPS != nil && out.Type != "custom" {
+		out.PeakRPS = *p.PeakRPS
+	}
+	if p.DurationS != nil {
+		out.DurationS = *p.DurationS
+	}
+	out.Outages = p.Outages
 	return out
 }
 

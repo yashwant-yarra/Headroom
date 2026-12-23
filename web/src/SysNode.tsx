@@ -1,6 +1,7 @@
 import { createContext, memo, useContext, type CSSProperties } from 'react'
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, Handle, useViewportStore, NodeResizer, Position, useReactFlow, type EdgeProps, type NodeProps } from '@xyflow/react'
 import type { SysNode as SysNodeT } from './design'
+import { fmt, ms } from './format'
 import { providerOf } from './services'
 import type { Kind, NodeState, SimState } from './sim'
 
@@ -9,10 +10,6 @@ export const LiveContext = createContext<{ state: SimState | null; edgeIndex: Ma
   edgeIndex: new Map(),
   highlight: null,
 })
-
-export const fmt = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(0)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n)}`)
-
-export const ms = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${Math.round(n)} ms`)
 
 export function heat(util: number): 'calm' | 'strain' | 'over' {
   return util >= 1 ? 'over' : util >= 0.7 ? 'strain' : 'calm'
@@ -76,7 +73,8 @@ export const SysNode = memo(function SysNode({ id, data, selected }: NodeProps<S
   const h = nodeHeat(data.kind, s)
   const replicas = s?.replicas ?? Math.max(data.replicas ?? 1, 1)
   const down = !isClient && Math.max(data.degraded ?? 0, s?.degraded ?? 0) >= 1
-  const cap = s?.limitRps ?? (data.capacity ?? 0) * replicas * (1 - (data.degraded ?? 0))
+  const shards = data.kind === 'database' ? Math.max(data.shards ?? 1, 1) : 1
+  const cap = s?.limitRps ?? (data.capacity ?? 0) * replicas * shards * (1 - (data.degraded ?? 0))
   const prov = providerOf(data.service)
 
   return (
@@ -88,6 +86,7 @@ export const SysNode = memo(function SysNode({ id, data, selected }: NodeProps<S
         <Glyph kind={data.kind} />
         <span className="sys__label">{data.label}</span>
         {prov && <span className="sys__tag">{prov.short}</span>}
+        {shards > 1 && !down && <span className="sys__replicas">{shards} shards</span>}
         {down ? <span className="sys__replicas sys__replicas--down">Down</span> :
           replicas > 1 && <span className={`sys__replicas${replicas > Math.max(data.replicas ?? 1, 1) ? ' sys__replicas--scaled' : ''}`}
             title={replicas > Math.max(data.replicas ?? 1, 1) ? 'Autoscaled' : undefined}>×{replicas}</span>}
@@ -104,6 +103,7 @@ export const SysNode = memo(function SysNode({ id, data, selected }: NodeProps<S
       )}
       {s && s.dropped > 0.5 && <div className="sys__drop">{data.kind === 'ratelimiter' ? 'rejecting' : 'dropping'} {fmt(s.dropped)} req/s</div>}
       {s && buffers(data.kind) && s.backlog > 1 && <div className="sys__backlog">{fmt(s.backlog)} waiting</div>}
+      {s?.othersUtil !== undefined && <div className="sys__backlog">busiest shard; others {Math.round(s.othersUtil * 100)}%</div>}
       {s?.atLimit && <div className="sys__drop">no room for more requests</div>}
       {s?.breakerOpen && <div className="sys__drop">breaker open</div>}
       {s?.hitRate !== undefined && (data.hitRate ?? 0) > 0 && s.hitRate < (data.hitRate ?? 0) - 0.005 && (

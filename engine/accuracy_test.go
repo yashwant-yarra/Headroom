@@ -71,8 +71,25 @@ func replay(g Graph, starts []float64, r *rand.Rand) []request {
 	return all
 }
 
-// serve runs requests, in order of arrival, through a component's replicas in turn.
+// serve runs requests, in order of arrival, through a component's replicas in turn. A split
+// database first sends each request to the shard its data is on.
 func serve(n Node, all []request, here []int, r *rand.Rand) {
+	if n.Shards > 1 {
+		by := make([][]int, n.Shards)
+		hot := max(n.HotShare, 1/float64(n.Shards))
+		for _, i := range here {
+			shard := 0
+			if r.Float64() >= hot {
+				shard = 1 + r.IntN(n.Shards-1)
+			}
+			by[shard] = append(by[shard], i)
+		}
+		n.Shards = 0
+		for _, part := range by {
+			serve(n, all, part, r)
+		}
+		return
+	}
 	replicas := baseReplicas(n)
 	workers := int(math.Max(1, math.Ceil(n.Capacity*n.LatencyMs/1000-1e-9)))
 	buffer := n.MaxBacklog / float64(replicas)
@@ -141,6 +158,10 @@ func accuracyDesigns() map[string]Graph {
 	db := func(replicas int) Node {
 		return node("db", Database, func(n *Node) { n.Replicas, n.LatencyMs = replicas, 16 }) // 8 workers each
 	}
+	split := func(n Node, shards int, hotShare float64) Node {
+		n.Shards, n.HotShare = shards, hotShare
+		return n
+	}
 	users := node("u", Client, func(n *Node) { n.RPS = 1 })
 	return map[string]Graph{
 		"one server":  {Nodes: []Node{users, server("app", 1)}, Edges: []Edge{{From: "u", To: "app"}}},
@@ -152,6 +173,8 @@ func accuracyDesigns() map[string]Graph {
 		"app and database": {Nodes: []Node{users, server("app", 3), db(2)}, Edges: []Edge{{From: "u", To: "app"}, {From: "app", To: "db"}}},
 		"balanced, cached": {Nodes: []Node{users, node("lb", LoadBalancer, nil), server("a", 2), server("b", 2), node("cache", Cache, nil), db(1)},
 			Edges: []Edge{{From: "u", To: "lb"}, {From: "lb", To: "a"}, {From: "lb", To: "b"}, {From: "a", To: "cache"}, {From: "b", To: "cache"}, {From: "cache", To: "db"}}},
+		"split database": {Nodes: []Node{users, server("app", 6), split(db(1), 4, 0)}, Edges: []Edge{{From: "u", To: "app"}, {From: "app", To: "db"}}},
+		"hot shard":      {Nodes: []Node{users, server("app", 6), split(db(1), 4, 0.4)}, Edges: []Edge{{From: "u", To: "app"}, {From: "app", To: "db"}}},
 		"distant region": {Nodes: []Node{users, server("app", 2), db(2)}, Edges: []Edge{{From: "u", To: "app"}, {From: "app", To: "db", LatencyMs: 80}}},
 	}
 }
@@ -248,6 +271,30 @@ func TestRampLatencyMatchesReplay(t *testing.T) {
 			near(t, "p99", p99, wantP99, 0.45)
 		})
 	}
+}
+
+func TestLongOverloadMatchesReplay(t *testing.T) {
+	const seconds = 1200
+	g := accuracyDesigns()["one server"]
+	g.Nodes[1].MaxBacklog = 40_000
+	rps := 1.07 * fullLoad(t, g)
+	r := rand.New(rand.NewPCG(1, 2))
+	all := replay(g, steadyStarts(rps, int(rps*seconds), r), r)
+	mean, _, p99 := measured(all[len(all)-2000:])
+	s, _ := New(g)
+	s.SetTotalRPS(rps)
+	var st State
+	for range int(seconds / tick) {
+		st = s.Step(tick)
+	}
+	near(t, "mean", st.LatencyMs, mean, 0.1)
+	near(t, "p99", st.P99Ms, p99, 0.1)
+	// The line is gone once the server has caught up: 24,000 requests at 100 spare req/s.
+	s.SetTotalRPS(rps * 2 / 3 / 1.07)
+	for range int(300 / tick) {
+		st = s.Step(tick)
+	}
+	near(t, "mean after catching up", st.LatencyMs, steady(t, g, rps*2/3/1.07).LatencyMs, 0.01)
 }
 
 func TestTimeoutsMatchReplay(t *testing.T) {
