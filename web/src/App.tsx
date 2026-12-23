@@ -19,6 +19,7 @@ import { applyChanges, bypass, edge, exportJSON, importJSON, pack, reaches, toGr
 import { monthlyCost } from './cost'
 import { useSnapshotHistory } from './history'
 import { challenges, isChallengeRun, markPassed, passedChallenges, type Challenge } from './challenges'
+import { challengeIssue } from './challengeRules'
 import { LoadTestPanel, type Baseline } from './LoadTestPanel'
 import { checkSlo, hasSlo, type Slo } from './slo'
 import { Inspector } from './Inspector'
@@ -27,7 +28,7 @@ import { RequestMixPanel } from './RequestMixPanel'
 import { Palette, paletteItems, type Item } from './Palette'
 import { scenarios, type Scenario } from './scenarios'
 import { api, load, loadEngine, setDegraded, setRPS, step, type Catalog, type Change, type NodeParams, type Profile, type Report, type RequestType, type SimState } from './sim'
-import { APPLICATION_DESIGN_PATH } from './navigation'
+import { APPLICATION_DESIGN_PATH, SYSTEM_DESIGN_PATH } from './navigation'
 import { FlowEdge, GroupBox, LiveContext, SysNode } from './SysNode'
 
 const nodeTypes = { sys: SysNode, grp: GroupBox }
@@ -39,7 +40,7 @@ const SPIKE_SECONDS = 4
 const tabs = ['Component', 'Traffic', 'Load test', 'Ask AI'] as const
 const tabID = (tab: (typeof tabs)[number]) => tab.toLowerCase().replace(' ', '-')
 
-let initial: Design | null = null
+let initial: { design: Design; shared: boolean } | null = null
 
 const pageParams = new URLSearchParams(location.search)
 const shareFragment = new URLSearchParams(location.hash.slice(1)).get('d')
@@ -48,25 +49,12 @@ const linkedExample = shareFragment || savedDesignID ? undefined : scenarios.fin
 const linkedChallenge = shareFragment || savedDesignID || linkedExample ? undefined : challenges.find((c) => c.id === pageParams.get('challenge'))
 const CHAOS_DOWN_S = 8
 
-// Read once per page load. Direct example links open a fresh, unsaved canvas.
-function initialDesign(cat: Catalog, example: Scenario | undefined): Design {
+// Read once per page load. Examples and share links never touch the autosaved workspace.
+function initialDesign(cat: Catalog, example: Scenario | undefined) {
   if (initial) return initial
-  if (example) {
-    initial = example.build(cat)
-    return initial
-  }
-  // Drop the link once read so a refresh shows your latest edits, not the original share.
-  const shared = shareFragment && unpack(shareFragment, cat)
-  const saved = unpack(localStorage.getItem(STORE) ?? '', cat) ?? unpack(localStorage.getItem(OLD_STORE) ?? '', cat)
-  initial = shared || saved || scenarios[0].build(cat)
-  if (shared) {
-    localStorage.setItem(STORE, pack(shared))
-    const url = new URL(location.href)
-    url.hash = ''
-    url.searchParams.delete('example')
-    url.searchParams.delete('design')
-    history.replaceState(null, '', url.pathname + url.search)
-  }
+  const shared = shareFragment ? unpack(shareFragment, cat) : null
+  const saved = () => unpack(localStorage.getItem(STORE) ?? '', cat) ?? unpack(localStorage.getItem(OLD_STORE) ?? '', cat)
+  initial = { design: example?.build(cat) ?? shared ?? saved() ?? scenarios[0].build(cat), shared: !example && !!shared }
   return initial
 }
 
@@ -94,8 +82,8 @@ export default function App(themeProps: ThemeProps) {
   return (
     <ReactFlowProvider>
       {savedDesignID ? <CloudDesign catalog={catalog} id={savedDesignID} {...themeProps} /> :
-        <Editor catalog={catalog} initial={initialDesign(catalog, linkedExample ?? linkedChallenge)} example={linkedExample ?? linkedChallenge}
-          initialChallenge={linkedChallenge} {...themeProps} />}
+        <Editor catalog={catalog} initial={initialDesign(catalog, linkedExample ?? linkedChallenge).design} shared={initial?.shared}
+          example={linkedExample ?? linkedChallenge} initialChallenge={linkedChallenge} {...themeProps} />}
     </ReactFlowProvider>
   )
 }
@@ -146,9 +134,10 @@ function CloudDesign({ catalog, id, ...themeProps }: { catalog: Catalog; id: str
   )
 }
 
-function Editor({ catalog, initial, example, savedName, initialChallenge, theme, onToggleTheme }: {
+function Editor({ catalog, initial, shared, example, savedName, initialChallenge, theme, onToggleTheme }: {
   catalog: Catalog
   initial: Design
+  shared?: boolean // opened from a share link
   example?: Scenario
   savedName?: string
   initialChallenge?: Challenge
@@ -169,7 +158,7 @@ function Editor({ catalog, initial, example, savedName, initialChallenge, theme,
   const [toast, setToast] = useState<string | null>(null)
   const [highlight, setHighlight] = useState<string | null>(null)
   const [tab, setTab] = useState<(typeof tabs)[number]>('Component')
-  const [report, setReport] = useState<{ r: Report; key: string } | null>(null)
+  const [report, setReport] = useState<{ r: Report; key: string; cost: number } | null>(null)
   const [testing, setTesting] = useState(false)
   const [testError, setTestError] = useState<string | null>(null)
   const { screenToFlowPosition, fitView } = useReactFlow()
@@ -196,7 +185,8 @@ function Editor({ catalog, initial, example, savedName, initialChallenge, theme,
     setTestError(null)
     try {
       const r = await api<Report>('/api/loadtest', { graph: g, profile })
-      if (request === testRequest.current) setReport({ r, key: JSON.stringify(g) })
+      // Priced now, as tested: later edits must not change what this result cost.
+      if (request === testRequest.current) setReport({ r, key: JSON.stringify(g), cost: monthlyCost(g.nodes, (id) => r.peakReplicas?.[id]) })
     } catch (e) {
       if (request === testRequest.current) setTestError((e as Error).message)
     } finally {
@@ -234,17 +224,22 @@ function Editor({ catalog, initial, example, savedName, initialChallenge, theme,
     return true
   })
 
-  // Autosave so a refresh never loses work.
-  useEffect(() => {
+  // Autosave so a refresh never loses work. A shared design saves into its own link,
+  // so opening one never replaces the visitor's workspace.
+  const autosave = useCallback((snap: string) => {
     if (isolated) return
-    const save = () => localStorage.setItem(STORE, snapshot)
+    if (shared) window.history.replaceState(window.history.state, '', `#d=${encodeURIComponent(snap)}`)
+    else localStorage.setItem(STORE, snap)
+  }, [isolated, shared])
+  useEffect(() => {
+    const save = () => autosave(snapshot)
     const t = setTimeout(save, 400)
     window.addEventListener('pagehide', save)
     return () => {
       clearTimeout(t)
       window.removeEventListener('pagehide', save)
     }
-  }, [snapshot, isolated])
+  }, [snapshot, autosave])
 
   const flash = (msg: string) => {
     setToast(msg)
@@ -341,7 +336,7 @@ function Editor({ catalog, initial, example, savedName, initialChallenge, theme,
     const cleared = { nodes: [], edges: [], rps, requestTypes: updateRoutes(requestTypes, []), ...(hasSlo(slo) ? { slo } : {}) }
     loadDesign(cleared)
     setTab('Component')
-    if (!isolated) localStorage.setItem(STORE, pack(cleared))
+    autosave(pack(cleared))
     flash('Canvas cleared. Press Undo to bring it back.')
   }
 
@@ -377,12 +372,14 @@ function Editor({ catalog, initial, example, savedName, initialChallenge, theme,
     }
   }
 
-  const reportCost = report ? monthlyCost(nodes, (id) => report.r.peakReplicas?.[id]) : 0
+  const reportCost = report?.cost ?? 0
   const checks = report && hasSlo(slo) ? checkSlo(report.r, slo, reportCost) : null
+
+  const blocked = useMemo(() => challenge ? challengeIssue({ nodes, edges }, challenge.build(catalog), catalog) : null, [challenge, nodes, edges, catalog])
 
   // A challenge passes once its own load test meets its targets on the current design.
   useEffect(() => {
-    if (!challenge || report?.key !== graphKey || !isChallengeRun(challenge, report.r.profile)) return
+    if (!challenge || blocked || report?.key !== graphKey || !isChallengeRun(challenge, report.r.profile)) return
     if (checkSlo(report.r, challenge.slo, reportCost).every((c) => c.pass) && !passedChallenges().has(challenge.id)) {
       markPassed(challenge.id)
       setPassed(passedChallenges())
@@ -496,12 +493,14 @@ function Editor({ catalog, initial, example, savedName, initialChallenge, theme,
       <header className="topbar">
         <h1 className="wordmark"><a className="wordmark__home" href="/" aria-label="Headroom home">Headroom</a></h1>
         <p className="tagline">{savedName ? `${savedName} · Save a copy to keep edits.` :
-          example ? 'Save a copy or share a link to keep changes to this example.' : 'System Design'}</p>
+          example ? 'Save a copy or share a link to keep changes to this example.' :
+            shared ? 'Shared design · Your edits are kept in this page’s link.' : 'System Design'}</p>
         <div className="topbar__actions">
           <button className="btn" aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`} onClick={onToggleTheme}>
             {theme === 'light' ? 'Dark' : 'Light'}
           </button>
           <a className="btn" href={APPLICATION_DESIGN_PATH}>Application Design</a>
+          {shared && <a className="btn" href={SYSTEM_DESIGN_PATH}>Open my draft</a>}
           <label className="scenario">
             <span className="visually-hidden">Start from an example</span>
             <select
@@ -594,6 +593,7 @@ function Editor({ catalog, initial, example, savedName, initialChallenge, theme,
             <div>
               <strong>{passed.has(challenge.id) ? '✓ ' : ''}Challenge: {challenge.name}</strong>
               <p>{challenge.blurb} Change the design, then run the load test in the Load test tab.</p>
+              {blocked && <p className="challenge__issue" role="status">Can't pass yet. {blocked}</p>}
             </div>
             <button className="btn btn--quiet" onClick={() => setChallenge(undefined)} aria-label="Dismiss challenge">×</button>
           </div>
@@ -659,7 +659,7 @@ function Editor({ catalog, initial, example, savedName, initialChallenge, theme,
         onReset={resetPreview}
         spiking={spikeLeft > 0}
         spike={() => setSpikeLeft(SPIKE_SECONDS)}
-        cost={monthlyCost(nodes, (id) => live?.nodes[id]?.replicas)}
+        cost={monthlyCost(graph.nodes, (id) => live?.nodes[id]?.replicas)}
         slo={slo}
         chaos={chaos}
         setChaos={setChaos}

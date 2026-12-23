@@ -53,7 +53,7 @@ var ErrRefused = errors.New("the AI declined to analyze this design")
 const Rules = `How the simulator works (reason with these rules, not general intuition):
 - capacity is requests/second per replica; a node's total capacity = capacity x replicas. Utilization = arriving rps / total capacity.
 - Above 100% utilization a node buffers requests (maxBacklog, default 1 second of capacity); once the buffer is full it drops requests, which become errors.
-- Latency at a node = latencyMs / (1 - utilization), capped at 20x, plus time spent waiting in the buffer.
+- Latency at a node = latencyMs plus time waiting for a free worker. Each replica has about capacity x latencyMs / 1000 workers (at least 1). Waiting is small until a node is nearly full, then climbs steeply: with one worker it equals latencyMs at 50% utilization, with 6 workers only at about 90%. More replicas shorten it further. Above 100% utilization the buffer adds its own wait.
 - users (client), load balancers, API gateways (gateway), rate limiters (ratelimiter) and queues split traffic evenly across their outgoing edges. Every other kind sends every request to each outgoing edge (calls).
 - A cache or CDN answers hitRate of requests itself and forwards the rest.
 - A queue accepts bursts into a large buffer and drains at its capacity: it trades errors for delay.
@@ -67,7 +67,9 @@ const Rules = `How the simulator works (reason with these rules, not general int
 - warmupS on a cache or CDN means it starts empty and reaches its hitRate over that many seconds; a restart or outage empties it again, so the database takes the full load meanwhile.
 - An edge's latencyMs is network time on that connection (for example between regions); it adds to every request that crosses it.
 - readReplicas on a database adds read-only capacity (capacity x readReplicas). Request types with writes true can't use it; with no request types all traffic counts as reads.
-- p95/p99 latency are estimated from queueing delay, so they grow much faster than the average as a node nears saturation.
+- maxConcurrent on a server is how many requests one replica holds at once, like a thread or connection pool; 0 means no limit. A request keeps its place until every dependency has answered, so a server passes at most maxConcurrent x replicas / (seconds per request, dependencies included) req/s, however low its own load. When it is full (atLimit in results), more requests wait and then fail. A slow dependency is then the real cause: shorten its timeoutMs, give it a circuit breaker, speed it up, or raise the limit or replicas.
+- Without maxConcurrent a slow dependency only adds latency to its callers. Real servers often do have such a limit, so mention that risk where a dependency is slow.
+- latencyMs is an average: individual requests vary, so p99 is about 4.6x latencyMs for a single idle node, and grows as waiting does. A few slow requests (cache misses, a slow request type) can set p99 while barely moving the average.
 - Served traffic estimates the requests offered this tick that finish across their required paths. Requests still in buffers are neither served nor failed. Fan-out estimates assume independent dependency outcomes.
 - Request types divide client traffic in proportion to their weights. A type with routes listed for a component uses only those outgoing edges at that component. At other components it follows the default routes. All types share capacity and buffers.
 - A request type's queueableShare goes through queueRoutes where configured and uses its usual routes elsewhere. A queueable request responds when its first queue or pub/sub topic accepts it. A full broker rejects new arrivals. Workers and downstream failures still affect component metrics, but do not change acknowledgements already sent. A path without a broker waits for its regular response.
@@ -80,7 +82,7 @@ You get the graph, the traffic they ran, and simulation results. Explain what br
 
 Write for a curious engineer, in plain sentences, no headings or markdown. The summary is 2-4 sentences: name the bottleneck, say at what traffic it saturates and why, and what the visitor would see.
 Return 1-3 fixes, most effective first. Each fix's changes must be concrete and valid for this graph:
-- set_param: nodeId of an existing node, field one of capacity, replicas, latencyMs, hitRate, maxBacklog, maxReplicas, retries, timeoutMs, breakerThreshold, readReplicas, and the new value. Use replicas for horizontal scaling, or maxReplicas for autoscaling.
+- set_param: nodeId of an existing node, field one of capacity, replicas, latencyMs, hitRate, maxBacklog, maxReplicas, retries, timeoutMs, breakerThreshold, readReplicas, maxConcurrent (servers only), and the new value. Use replicas for horizontal scaling, or maxReplicas for autoscaling.
 - insert_between: put a new node of kind (loadbalancer, gateway, ratelimiter, server, cache, cdn, queue, pubsub, database, search, storage) with a short label on the existing edge from -> to.
 Size each fix with the rules above so the bottleneck stays under 85% utilization at the peak traffic tested, and check it does not just move the bottleneck to the next node; if it does, include that change too.
 Fill unused fields with "" or 0. bottleneckNodeId is "" only if nothing is under strain.`
@@ -110,7 +112,7 @@ var schema = map[string]any{
 							"properties": map[string]any{
 								"op":     map[string]any{"type": "string", "enum": []string{"set_param", "insert_between"}},
 								"nodeId": map[string]any{"type": "string"},
-								"field":  map[string]any{"type": "string", "enum": []string{"capacity", "replicas", "latencyMs", "hitRate", "maxBacklog", "maxReplicas", "retries", "timeoutMs", "breakerThreshold", "readReplicas", ""}},
+								"field":  map[string]any{"type": "string", "enum": []string{"capacity", "replicas", "latencyMs", "hitRate", "maxBacklog", "maxReplicas", "retries", "timeoutMs", "breakerThreshold", "readReplicas", "maxConcurrent", ""}},
 								"value":  map[string]any{"type": "number"},
 								"kind":   map[string]any{"type": "string", "enum": []string{"loadbalancer", "gateway", "ratelimiter", "server", "cache", "cdn", "queue", "pubsub", "database", "search", "storage", ""}},
 								"label":  map[string]any{"type": "string"},

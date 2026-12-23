@@ -3,9 +3,12 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"math/rand/v2"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	lzstring "github.com/daku10/go-lz-string"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -38,6 +41,109 @@ func TestDecodeReadsWebLinksAndRoundTrips(t *testing.T) {
 	}
 	if _, err := Decode("not a link"); err == nil {
 		t.Fatal("garbage should not decode")
+	}
+}
+
+// bomb writes an LZ stream in which every code means "the last phrase plus its first
+// character", the fastest a link can grow. It returns the link and its decompressed size.
+func bomb(chars int) (string, int) {
+	var out strings.Builder
+	val, n := 0, 0
+	put := func(v, bits int) {
+		for i := range bits {
+			val = val<<1 | v>>i&1
+			if n++; n == 6 {
+				out.WriteByte(linkAlphabet[val])
+				val, n = 0, 0
+			}
+		}
+	}
+	put(0, 2)
+	put('a', 8)
+	size, last, width, room := 1, 1, 3, 4
+	for code := 4; out.Len() < chars-4; code++ {
+		put(code, width)
+		last++
+		size += last
+		if room--; room == 0 {
+			room = 1 << width
+			width++
+		}
+	}
+	put(2, width)
+	put(0, 6)
+	return out.String(), size
+}
+
+func TestDecodeRefusesLinksThatExpandTooFar(t *testing.T) {
+	link, size := bomb(maxLink)
+	if len(link) > maxLink || size < 30e6 {
+		t.Fatalf("the bomb should fit in a link and expand past 30 MB: %d chars, %d", len(link), size)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := Decode(link)
+	runtime.ReadMemStats(&after)
+	if err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("got %v", err)
+	}
+	if used := after.TotalAlloc - before.TotalAlloc; used > 1<<20 {
+		t.Fatalf("refusing the link allocated %d bytes", used)
+	}
+}
+
+func TestDecodeRefusesTooManyConnections(t *testing.T) {
+	for name, body := range map[string]string{
+		"edges":     `{"n":[],"r":1,"e":[` + strings.Repeat(`["",""],`, engine.MaxEdges) + `["",""]]}`,
+		"latencies": `{"n":[],"r":1,"e":[],"l":[{}]}`,
+	} {
+		link, err := lzstring.CompressToEncodedURIComponent(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Decode(link); err == nil || !strings.Contains(err.Error(), "too many connections") {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
+// expandedSize must agree with the real decompressor, or the cap could be bypassed.
+func TestExpandedSizeMatchesDecompressor(t *testing.T) {
+	small, _ := bomb(400)
+	links := []string{monolith, strings.ReplaceAll(monolith, "+", " "), small}
+	r := rand.New(rand.NewPCG(1, 2))
+	letters := []rune(`ab{}[]",:0日本é😀`)
+	for range 300 {
+		text := make([]rune, 1+r.IntN(3000))
+		for i := range text {
+			text[i] = letters[r.IntN(1+r.IntN(len(letters)))]
+		}
+		link, err := lzstring.CompressToEncodedURIComponent(string(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		links = append(links, link)
+	}
+	for range 3000 { // arbitrary streams, as an attacker would send
+		link := make([]byte, 1+r.IntN(200))
+		for i := range link {
+			link[i] = linkAlphabet[r.IntN(len(linkAlphabet))]
+		}
+		links = append(links, string(link))
+	}
+	decoded := 0
+	for _, link := range links {
+		text, err := lzstring.DecompressFromEncodedURIComponent(link)
+		if err != nil {
+			continue
+		}
+		decoded++
+		if got, want := expandedSize(link, 1<<30), len(utf16.Encode([]rune(text))); got != want {
+			t.Fatalf("%q: expandedSize %d, decompressed %d", link[:min(len(link), 40)], got, want)
+		}
+	}
+	if decoded < 303 {
+		t.Fatalf("only %d links decoded", decoded)
 	}
 }
 
@@ -220,8 +326,10 @@ func TestEdgeLatencyAndTargetsSurviveConnectorEdits(t *testing.T) {
 		{Op: "insert_between", Kind: "cache", From: "app", To: "db"},
 		{Op: "set_param", NodeID: "db", Field: "readReplicas", Value: 2},
 		{Op: "set_param", NodeID: "db", Field: "breakerThreshold", Value: 0.3},
+		{Op: "set_param", NodeID: "app", Field: "maxConcurrent", Value: 199.6},
+		{Op: "set_param", NodeID: "app", Field: "maxConcurrent", Value: 2e6}, // over the maximum
 	})
-	if skipped != 0 {
+	if skipped != 1 {
 		t.Fatalf("skipped %d", skipped)
 	}
 	link, err := fixed.Encode()
@@ -239,7 +347,7 @@ func TestEdgeLatencyAndTargetsSurviveConnectorEdits(t *testing.T) {
 	if p := reopened.Nodes[2].Params; p.ReadReplicas != 2 || p.BreakerThreshold != 0.3 {
 		t.Fatalf("db params %+v", p)
 	}
-	if _, err := Decode(link); err != nil {
-		t.Fatal(err)
+	if p := reopened.Nodes[1].Params; p.MaxConcurrent != 200 {
+		t.Fatalf("app params %+v", p)
 	}
 }

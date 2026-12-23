@@ -467,6 +467,7 @@ func TestValidateRejectsBadResilienceFields(t *testing.T) {
 		func(n *Node) { n.Retries = 11 },
 		func(n *Node) { n.TimeoutMs = -1 },
 		func(n *Node) { n.TargetUtil = 2 },
+		func(n *Node) { n.MaxConcurrent = -1 },
 	} {
 		g := monolith(100, 1)
 		mod(&g.Nodes[1])
@@ -494,6 +495,34 @@ func TestBreakerStopsRetryStorm(t *testing.T) {
 	if !sawOpen || st.Nodes["db"].In-st.Nodes["db"].Dropped >= storm.Nodes["db"].In {
 		t.Fatalf("breaker should open and cut admitted load: open=%v admitted=%v storm=%v",
 			sawOpen, st.Nodes["db"].In-st.Nodes["db"].Dropped, storm.Nodes["db"].In)
+	}
+}
+
+func TestOpenBreakerFailuresAreNotRetriedAway(t *testing.T) {
+	for _, retries := range []int{0, 3, 10} {
+		g := monolith(100, 1)
+		g.Nodes[2].Retries, g.Nodes[2].BreakerThreshold, g.Nodes[2].BreakerCooldownS = retries, 0.5, 30
+		s, err := New(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.SetDegraded("db", 1)
+		s.Step(tick)
+		s.SetDegraded("db", 0) // healthy again, but the breaker still refuses 90% of calls
+		var st State
+		for i := 0; i < 20; i++ {
+			st = s.Step(tick)
+		}
+		if !st.Nodes["db"].BreakerOpen || math.Abs(st.ErrorRate-0.9) > 1e-9 || math.Abs(st.Throughput-10) > 1e-9 {
+			t.Errorf("retries=%d: open=%v errorRate=%v throughput=%v, want 0.9 and 10", retries, st.Nodes["db"].BreakerOpen, st.ErrorRate, st.Throughput)
+		}
+	}
+}
+
+func TestLoadTestNeedsUsers(t *testing.T) {
+	g := Graph{Nodes: []Node{node("app", Server, nil)}}
+	if _, err := Run(g, Profile{Type: "ramp", PeakRPS: 2000, DurationS: 10}); err == nil {
+		t.Fatal("a design with no users should not pass a load test")
 	}
 }
 
@@ -571,5 +600,100 @@ func TestValidateRejectsBadRound2Fields(t *testing.T) {
 		if g.Validate() == nil {
 			t.Fatalf("expected an error for %+v", g)
 		}
+	}
+}
+
+func TestSlowDependencyFillsServerWithLimit(t *testing.T) {
+	if st := settle(t, limited(200, 0, 5000), 60); st.ErrorRate != 0 || st.Nodes["app"].AtLimit {
+		t.Fatalf("without a limit a slow database should only add latency, got %+v", st)
+	}
+	st := settle(t, limited(200, 200, 5000), 60)
+	app := st.Nodes["app"]
+	// 200 requests at once, about 5 s each, is 40 req/s.
+	if !app.AtLimit || math.Abs(app.LimitRPS-40) > 1 || math.Abs(st.ErrorRate-0.8) > 0.01 || math.Abs(app.InProgress-200) > 1 {
+		t.Fatalf("the server should fill up and fail 80%% of requests, got error rate %v and %+v", st.ErrorRate, app)
+	}
+	early := settle(t, limited(200, 200, 5000), 0.5)
+	if n := early.Nodes["app"].InProgress; n < 80 || n > 105 || early.Nodes["app"].AtLimit {
+		t.Fatalf("200 req/s should take a second to fill 200 places, got %v after half of one", n)
+	}
+	for _, st := range []State{st, early, settle(t, limited(200, 230, 1000), 60)} {
+		app := st.Nodes["app"]
+		if room := app.LimitRPS; room > 0 && math.Abs(app.In/room-app.Util) > 1e-9 {
+			t.Fatalf("%v req/s of %v should be %v busy", app.In, room, app.Util)
+		}
+	}
+}
+
+func TestTimeoutAndBreakerFreeTheServer(t *testing.T) {
+	served := func(mod func(*Node)) float64 {
+		g := limited(200, 200, 5000)
+		// Half the requests need only the cache, so they depend on the server having room.
+		g.Nodes = append(g.Nodes, node("cache", Cache, func(n *Node) { n.HitRate = 1 }))
+		g.Edges = append(g.Edges, Edge{From: "app", To: "cache"})
+		g.RequestTypes = []RequestType{
+			{ID: "fast", Weight: 1, Routes: []Edge{{From: "app", To: "cache"}}},
+			{ID: "slow", Weight: 1, Routes: []Edge{{From: "app", To: "db"}}},
+		}
+		mod(&g.Nodes[2])
+		return settle(t, g, 60).Requests["fast"].Throughput
+	}
+	plain := served(func(*Node) {})
+	timeout := served(func(n *Node) { n.TimeoutMs = 500 })
+	// A 4 s timeout leaves room for only 143 of the 200 requests: slow ones average 2.75 s.
+	// With a breaker as well, most calls to the database are refused at once.
+	late := served(func(n *Node) { n.TimeoutMs = 4000 })
+	breaker := served(func(n *Node) { n.TimeoutMs, n.BreakerThreshold, n.BreakerCooldownS = 4000, 0.3, 600 })
+	if plain > 45 || timeout < 99 || math.Abs(late-72) > 3 || breaker < 99 {
+		t.Fatalf("of 100 fast req/s: %v served, %v with a timeout, %v with a long timeout, %v with a breaker too", plain, timeout, late, breaker)
+	}
+}
+
+func TestOutageEmptiesTheServer(t *testing.T) {
+	s, err := New(limited(200, 200, 5000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 100 {
+		s.Step(tick)
+	}
+	s.SetDegraded("app", 1)
+	if app := s.Step(tick).Nodes["app"]; app.InProgress != 0 || app.AtLimit {
+		t.Fatalf("a server that is down holds nothing, got %+v", app)
+	}
+	s.SetDegraded("app", 0)
+	if app := s.Step(tick).Nodes["app"]; app.InProgress > 25 {
+		t.Fatalf("a restarted server should start empty, got %+v", app)
+	}
+}
+
+func TestRequestLimitDoesNotFlicker(t *testing.T) {
+	for _, limit := range []int{3, 10, 20} { // calls of 4 ms, far shorter than a tick
+		g := limited(600, limit, 2)
+		g.Nodes[1].Capacity, g.Nodes[1].LatencyMs = 3000, 2
+		s, err := New(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		low, high := math.Inf(1), 0.0
+		for k := range 2000 {
+			if st := s.Step(tick); k > 1900 {
+				low, high = min(low, st.Throughput), max(high, st.Throughput)
+			}
+		}
+		if high-low > 1 {
+			t.Errorf("limit %d: throughput swings between %v and %v", limit, low, high)
+		}
+	}
+}
+
+func TestLoadTestReportsServersAtTheirLimit(t *testing.T) {
+	p := Profile{Type: "soak", PeakRPS: 200, DurationS: 10}
+	r, err := Run(limited(200, 200, 5000), p)
+	if err != nil || len(r.AtLimit) != 1 || r.AtLimit[0] != "app" || r.FirstSaturated != "app" {
+		t.Fatalf("expected app at its limit, got %v, first %q, %v", r.AtLimit, r.FirstSaturated, err)
+	}
+	if r, _ := Run(limited(200, 0, 5000), p); len(r.AtLimit) != 0 {
+		t.Fatalf("no limit was set, got %v", r.AtLimit)
 	}
 }

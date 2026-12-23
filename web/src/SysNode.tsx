@@ -76,7 +76,7 @@ export const SysNode = memo(function SysNode({ id, data, selected }: NodeProps<S
   const h = nodeHeat(data.kind, s)
   const replicas = s?.replicas ?? Math.max(data.replicas ?? 1, 1)
   const down = !isClient && Math.max(data.degraded ?? 0, s?.degraded ?? 0) >= 1
-  const cap = (data.capacity ?? 0) * replicas * (1 - (data.degraded ?? 0))
+  const cap = s?.limitRps ?? (data.capacity ?? 0) * replicas * (1 - (data.degraded ?? 0))
   const prov = providerOf(data.service)
 
   return (
@@ -104,6 +104,7 @@ export const SysNode = memo(function SysNode({ id, data, selected }: NodeProps<S
       )}
       {s && s.dropped > 0.5 && <div className="sys__drop">{data.kind === 'ratelimiter' ? 'rejecting' : 'dropping'} {fmt(s.dropped)} req/s</div>}
       {s && buffers(data.kind) && s.backlog > 1 && <div className="sys__backlog">{fmt(s.backlog)} waiting</div>}
+      {s?.atLimit && <div className="sys__drop">no room for more requests</div>}
       {s?.breakerOpen && <div className="sys__drop">breaker open</div>}
       {s?.hitRate !== undefined && (data.hitRate ?? 0) > 0 && s.hitRate < (data.hitRate ?? 0) - 0.005 && (
         <div className="sys__backlog">warming {Math.round((s.hitRate / (data.hitRate ?? 1)) * 100)}%</div>
