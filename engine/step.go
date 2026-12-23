@@ -559,8 +559,9 @@ func (s *Sim) measurePath(i, j int, latency float64) {
 		let := f.in / (f.in + f.shed)
 		done, kept = done*let, kept*let
 	}
-	if n.Retries > 0 {
+	if n.Retries > 0 && f.shed == 0 {
 		// Retries recover all but p^(R+1) of the failures and add tries to the path.
+		// Callers don't retry while the breaker is open, so refused calls stay failed.
 		recovered := (1 - kept) - math.Pow(1-kept, float64(n.Retries+1))
 		done, kept = min(1, done+recovered), min(1, kept+recovered)
 		path *= s.attempts[i]

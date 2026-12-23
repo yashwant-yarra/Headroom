@@ -497,6 +497,34 @@ func TestBreakerStopsRetryStorm(t *testing.T) {
 	}
 }
 
+func TestOpenBreakerFailuresAreNotRetriedAway(t *testing.T) {
+	for _, retries := range []int{0, 3, 10} {
+		g := monolith(100, 1)
+		g.Nodes[2].Retries, g.Nodes[2].BreakerThreshold, g.Nodes[2].BreakerCooldownS = retries, 0.5, 30
+		s, err := New(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.SetDegraded("db", 1)
+		s.Step(tick)
+		s.SetDegraded("db", 0) // healthy again, but the breaker still refuses 90% of calls
+		var st State
+		for i := 0; i < 20; i++ {
+			st = s.Step(tick)
+		}
+		if !st.Nodes["db"].BreakerOpen || math.Abs(st.ErrorRate-0.9) > 1e-9 || math.Abs(st.Throughput-10) > 1e-9 {
+			t.Errorf("retries=%d: open=%v errorRate=%v throughput=%v, want 0.9 and 10", retries, st.Nodes["db"].BreakerOpen, st.ErrorRate, st.Throughput)
+		}
+	}
+}
+
+func TestLoadTestNeedsUsers(t *testing.T) {
+	g := Graph{Nodes: []Node{node("app", Server, nil)}}
+	if _, err := Run(g, Profile{Type: "ramp", PeakRPS: 2000, DurationS: 10}); err == nil {
+		t.Fatal("a design with no users should not pass a load test")
+	}
+}
+
 func TestColdCacheWarmsAndOutageEmptiesIt(t *testing.T) {
 	g := Graph{
 		Nodes: []Node{
