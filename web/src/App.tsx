@@ -20,6 +20,7 @@ import { monthlyCost, testedUsage } from './cost'
 import { useSnapshotHistory } from './history'
 import { challenges, isChallengeRun, markPassed, passedChallenges, type Challenge } from './challenges'
 import { challengeIssue } from './challengeRules'
+import { FitPanel } from './FitPanel'
 import { LoadTestPanel, type Baseline } from './LoadTestPanel'
 import { checkSlo, hasSlo, type Slo } from './slo'
 import { Inspector } from './Inspector'
@@ -662,6 +663,8 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
             onHighlight={setHighlight}
             components={graph.nodes.filter((n) => n.kind !== 'client').map((n) => n.id)}
           />
+          {hasComponents && <FitPanel graph={graph} labelOf={labelOf} onApply={applyFix}
+            busiest={live ? Object.entries(live.nodes).sort((a, b) => b[1].util - a[1].util)[0]?.[0] : undefined} />}
         </div>
         <div role="tabpanel" id="pane-ask-ai" aria-labelledby="tab-ask-ai" hidden={tab !== 'Ask AI'}>
           <AiPanel graph={graph} graphKey={graphKey} rps={rps} live={live} report={currentReport} labelOf={labelOf} onHighlight={setHighlight} onApply={applyFix} shareLink={shareLink} />

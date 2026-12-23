@@ -515,6 +515,16 @@ a.btn { color: inherit; text-decoration: none; }
 .duration select { width: auto; padding-inline: 0.2rem; }
 .recorded { display: flex; flex-direction: column; gap: 0.6rem; }
 .recorded textarea { font-family: ui-monospace, monospace; font-size: 0.8rem; resize: vertical; }
+.fit { margin-top: 1.2rem; padding-top: 0.9rem; border-top: 1px solid var(--grid-major); }
+.fit > summary { cursor: pointer; font-weight: 650; }
+.fit > *:not(summary) { margin-top: 0.75rem; }
+.fit textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 0.8rem; resize: vertical; }
+.fit__result { display: flex; flex-direction: column; gap: 0.6rem; }
+.fit__table { width: 100%; border-collapse: collapse; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.fit__table caption { text-align: left; color: var(--line-dim); padding-bottom: 0.3rem; }
+.fit__table th, .fit__table td { text-align: right; padding: 0.25rem 0.2rem; border-top: 1px solid var(--grid-major); font-weight: 500; }
+.fit__table th:first-child { text-align: left; }
+.fit__changes { margin: 0; padding-left: 1.1rem; font-size: 0.88rem; line-height: 1.55; }
 .recorded__file { align-self: end; text-align: center; }
 .outage { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.6rem; border: 1px solid var(--grid-major); border-radius: 3px; }
 .outage .btn--quiet { padding-block: 0; }
