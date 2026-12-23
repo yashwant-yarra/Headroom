@@ -65,10 +65,10 @@ function secondsOf(cell: string): number {
   return Date.parse(cell) / 1000
 }
 
-// thin keeps one point for each moment and at most MAX_POINTS in all. It keeps the busiest of those it
+// thin keeps one point for each moment and at most `most` in all, give or take one. It keeps the busiest of those it
 // merges, so short peaks survive.
-function thin(points: [number, number][], span: number): [number, number][] {
-  const slot = points.length > MAX_POINTS ? Math.max(0.1, span / (MAX_POINTS - 1)) : 0.1 // the engine's own step
+export function thin(points: [number, number][], span: number, most = MAX_POINTS): [number, number][] {
+  const slot = points.length > most ? Math.max(0.1, span / (most - 1)) : 0.1 // the engine's own step
   const kept = new Map<number, [number, number]>()
   for (const p of points) {
     const key = Math.round(p[0] / slot)

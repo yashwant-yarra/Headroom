@@ -20,6 +20,7 @@ import { monthlyCost, testedUsage } from './cost'
 import { useSnapshotHistory } from './history'
 import { challenges, isChallengeRun, markPassed, passedChallenges, type Challenge } from './challenges'
 import { challengeIssue } from './challengeRules'
+import { ChallengeMaker } from './ChallengeMaker'
 import { CheapestPanel } from './CheapestPanel'
 import type { Layout } from './cheapest'
 import { FitPanel } from './FitPanel'
@@ -31,7 +32,8 @@ import { RequestMixPanel } from './RequestMixPanel'
 import { Palette, paletteItems, type Item } from './Palette'
 import { scenarios, type Scenario } from './scenarios'
 import { api, load, loadEngine, setDegraded, setRPS, step, type Catalog, type Change, type NodeParams, type Profile, type Report, type RequestType, type SimState } from './sim'
-import { APPLICATION_DESIGN_PATH, SYSTEM_DESIGN_PATH, linkedDesign } from './navigation'
+import { APPLICATION_DESIGN_PATH, SYSTEM_DESIGN_PATH, challengeLink, linkedChallenge, linkedDesign, sameShare, shareHash } from './navigation'
+import { unpackChallenge } from './sharedChallenge'
 import { FlowEdge, GroupBox, LiveContext, SysNode } from './SysNode'
 
 const nodeTypes = { sys: SysNode, grp: GroupBox }
@@ -43,23 +45,31 @@ const SPIKE_SECONDS = 4
 const tabs = ['Component', 'Traffic', 'Load test', 'Ask AI'] as const
 const tabID = (tab: (typeof tabs)[number]) => tab.toLowerCase().replace(' ', '-')
 
-let initial: { design: Design; shared: boolean; notice?: string } | null = null
+let initial: { design: Design; shared: boolean; notice?: string; challenge?: Challenge } | null = null
 
 const pageParams = new URLSearchParams(location.search)
-const shareFragment = linkedDesign(location.hash)
-const savedDesignID = shareFragment ? null : pageParams.get('design')
-const linkedExample = shareFragment || savedDesignID ? undefined : scenarios.find((scenario) => scenario.id === pageParams.get('example'))
-const linkedChallenge = shareFragment || savedDesignID || linkedExample ? undefined : challenges.find((c) => c.id === pageParams.get('challenge'))
+const openedHash = location.hash
+const shareFragment = linkedDesign(openedHash)
+const challengeFragment = linkedChallenge(openedHash)
+const isShared = !!(shareFragment || challengeFragment)
+const savedDesignID = isShared ? null : pageParams.get('design')
+const linkedExample = isShared || savedDesignID ? undefined : scenarios.find((scenario) => scenario.id === pageParams.get('example'))
+const builtInChallenge = isShared || savedDesignID || linkedExample ? undefined : challenges.find((c) => c.id === pageParams.get('challenge'))
 const CHAOS_DOWN_S = 8
 
 // Read once per page load. Examples and share links never touch the autosaved workspace.
 function initialDesign(cat: Catalog, example: Scenario | undefined) {
   if (initial) return initial
   const shared = shareFragment ? unpack(shareFragment, cat) : null
-  const design = example?.build(cat) ?? shared
-  if (design) return initial = { design, shared: !example }
+  const challenge = (challengeFragment && unpackChallenge(challengeFragment, cat)) || undefined
+  const design = example?.build(cat) ?? shared ?? challenge?.build(cat)
+  if (design) {
+    const notice = shareFragment && challenge && !shared ? 'The changes in it are damaged, so this is the challenge as it started.' :
+      challengeFragment && !challenge ? 'The challenge in it is damaged, so this is only the design.' : undefined
+    return initial = { design, shared: !example, notice, challenge: challenge ?? (example && builtInChallenge) }
+  }
   const draft = unpack(localStorage.getItem(STORE) ?? '', cat) ?? unpack(localStorage.getItem(OLD_STORE) ?? '', cat)
-  const notice = shareFragment === null ? undefined :
+  const notice = shareFragment === null && challengeFragment === null ? undefined :
     `It may be damaged or incomplete. Try copying the whole link again. This is ${draft ? 'your own draft' : 'an example'} instead.`
   return initial = { design: draft ?? scenarios[0].build(cat), shared: false, notice }
 }
@@ -88,8 +98,8 @@ export default function App(themeProps: ThemeProps) {
   return (
     <ReactFlowProvider>
       {savedDesignID ? <CloudDesign catalog={catalog} id={savedDesignID} {...themeProps} /> :
-        <Editor catalog={catalog} initial={initialDesign(catalog, linkedExample ?? linkedChallenge).design} shared={initial?.shared} linkNotice={initial?.notice}
-          example={linkedExample ?? linkedChallenge} initialChallenge={linkedChallenge} {...themeProps} />}
+        <Editor catalog={catalog} initial={initialDesign(catalog, linkedExample ?? builtInChallenge).design} shared={initial?.shared} linkNotice={initial?.notice}
+          example={linkedExample ?? builtInChallenge} initialChallenge={initial?.challenge} {...themeProps} />}
     </ReactFlowProvider>
   )
 }
@@ -172,7 +182,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
   const { screenToFlowPosition, fitView } = useReactFlow()
   const counter = useRef(0)
   const testRequest = useRef(0)
-  const ownLink = useRef(shareFragment) // the design in this page's link, as last read or saved
+  const ownLink = useRef(openedHash) // this page's link, as last read or saved
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const isolated = !!example || savedName !== undefined
 
@@ -238,11 +248,12 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
   const autosave = useCallback((snap: string) => {
     if (isolated) return
     if (!shared) localStorage.setItem(STORE, snap)
-    else if (linkedDesign(location.hash) === ownLink.current) { // otherwise another link is opening in this tab
-      window.history.replaceState(window.history.state, '', `#d=${encodeURIComponent(snap)}`)
-      ownLink.current = snap
+    else if (sameShare(location.hash, ownLink.current)) { // otherwise another link is opening in this tab
+      const untouched = challenge?.link && snap === pack(challenge.build(catalog))
+      ownLink.current = shareHash(untouched ? null : snap, challenge?.link)
+      window.history.replaceState(window.history.state, '', ownLink.current)
     }
-  }, [isolated, shared])
+  }, [isolated, shared, challenge, catalog])
   useEffect(() => {
     const save = () => autosave(snapshot)
     const t = setTimeout(save, 400)
@@ -374,26 +385,27 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
     flash(`Imported ${file.name}`)
   }
 
-  const shareLink = () => `${location.origin}${location.pathname}#d=${encodeURIComponent(snapshot)}`
+  const shareLink = () => location.origin + location.pathname + shareHash(snapshot)
 
-  const share = async () => {
+  const copyLink = async (link: string, name: string) => {
     try {
-      await navigator.clipboard.writeText(shareLink())
-      flash('Share link copied')
+      await navigator.clipboard.writeText(link)
+      flash(`${name} copied`)
     } catch {
-      window.prompt('Copy this share link', shareLink())
+      window.prompt(`Copy this ${name.toLowerCase()}`, link)
     }
   }
 
+  const offered = initialChallenge?.link ? [initialChallenge, ...challenges] : challenges
   const reportCost = report?.cost ?? 0
-  const checks = report && hasSlo(slo) ? checkSlo(report.r, slo, reportCost) : null
+  const checks = report && hasSlo(slo) ? checkSlo(report.r, slo, reportCost, challenge?.catchUp) : null
 
-  const blocked = useMemo(() => challenge ? challengeIssue({ nodes, edges }, challenge.build(catalog), catalog) : null, [challenge, nodes, edges, catalog])
+  const blocked = useMemo(() => challenge ? challengeIssue({ nodes, edges, requestTypes }, challenge.build(catalog), catalog, challenge.profile.outages) : null, [challenge, nodes, edges, requestTypes, catalog])
 
   // A challenge passes once its own load test meets its targets on the current design.
   useEffect(() => {
     if (!challenge || blocked || report?.key !== graphKey || !isChallengeRun(challenge, report.r.profile)) return
-    if (checkSlo(report.r, challenge.slo, reportCost).every((c) => c.pass) && !passedChallenges().has(challenge.id)) {
+    if (checkSlo(report.r, challenge.slo, reportCost, challenge.catchUp).every((c) => c.pass) && !passedChallenges().has(challenge.id)) {
       markPassed(challenge.id)
       setPassed(passedChallenges())
       flash(`Challenge passed: ${challenge.name}`)
@@ -528,7 +540,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
             <select
               value=""
               onChange={(e) => {
-                const c = challenges.find((x) => `challenge:${x.id}` === e.target.value)
+                const c = offered.find((x) => `challenge:${x.id}` === e.target.value)
                 const s = c ?? scenarios.find((scenario) => scenario.id === e.target.value)
                 if (!s) return
                 loadDesign(s.build(catalog))
@@ -545,7 +557,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
                 ))}
               </optgroup>
               <optgroup label="Challenges">
-                {challenges.map((c) => (
+                {offered.map((c) => (
                   <option key={c.id} value={`challenge:${c.id}`}>{passed.has(c.id) ? '✓ ' : ''}{c.name}</option>
                 ))}
               </optgroup>
@@ -562,7 +574,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
               e.target.value = ''
             }} />
           </label>
-          <button className="btn" onClick={share}>Copy share link</button>
+          <button className="btn" onClick={() => void copyLink(shareLink(), 'Share link')}>Copy share link</button>
           <DesignLibrary suggestedName={savedName ?? example?.name} getSnapshot={() => snapshot} />
         </div>
       </header>
@@ -613,9 +625,10 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
         {challenge && (
           <div className="challenge" role="note">
             <div>
-              <strong>{passed.has(challenge.id) ? '✓ ' : ''}Challenge: {challenge.name}</strong>
+              <strong>{passed.has(challenge.id) ? '✓ ' : ''}{challenge.link ? 'Shared challenge' : 'Challenge'}: {challenge.name}</strong>
               <p>{challenge.blurb} Change the design, then run the load test in the Load test tab.</p>
               {blocked && <p className="challenge__issue" role="status">Can't pass yet. {blocked}</p>}
+              {challenge.link && <button className="btn btn--quiet" onClick={() => void copyLink(location.origin + challengeLink(challenge.link!), 'Challenge link')}>Copy challenge link</button>}
             </div>
             <button className="btn btn--quiet" onClick={() => setChallenge(undefined)} aria-label="Dismiss challenge">×</button>
           </div>
@@ -623,7 +636,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
         {notice && (
           <div className="challenge" role="alert">
             <div>
-              <strong>This share link can't be opened</strong>
+              <strong>There's a problem with this link</strong>
               <p>{notice}</p>
             </div>
             <button className="btn btn--quiet" onClick={() => setNotice(undefined)} aria-label="Dismiss message">×</button>
@@ -675,7 +688,10 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
             components={graph.nodes.filter((n) => n.kind !== 'client').map((n) => n.id)}
           >
             {(profile) => hasComponents && !challenge && (
-              <CheapestPanel layout={{ nodes, edges, requestTypes }} layoutKey={graphKey} catalog={catalog} profile={profile} slo={slo} labelOf={labelOf} onUse={applyLayout} />
+              <>
+                <CheapestPanel layout={{ nodes, edges, requestTypes }} layoutKey={graphKey} catalog={catalog} profile={profile} slo={slo} labelOf={labelOf} onUse={applyLayout} />
+                <ChallengeMaker design={design} snapshot={snapshot} catalog={catalog} profile={profile} onCopy={(link) => void copyLink(link, 'Challenge link')} />
+              </>
             )}
           </LoadTestPanel>
           {hasComponents && <FitPanel graph={graph} labelOf={labelOf} onApply={applyFix}

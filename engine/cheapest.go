@@ -515,7 +515,8 @@ func (c *search) trim(o Option, best candidate) candidate {
 		}
 		for _, less := range all {
 			for _, more := range all {
-				if less == more || o.Prices[best.g.Nodes[less.node].ID].Month == 0 {
+				if less == more || o.Prices[best.g.Nodes[less.node].ID].Month == 0 ||
+					more.field == "replicas" && best.g.Nodes[more.node].Kind == Database { // primaries: see sizedDatabase
 					continue
 				}
 				for _, step := range []int{1, max(1, *less.in(best.g)/8)} {

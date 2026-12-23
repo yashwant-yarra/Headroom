@@ -71,7 +71,7 @@ export function settingText({ node, field, value }: Setting, layout: Layout): st
   const was = data?.[field] ?? 0
   switch (field) {
     case 'replicas': return `${name}: ${count(value, 'replica')} instead of ${Math.max(1, was)}`
-    case 'readReplicas': return `${name}: ${value ? count(value, 'read replica') : 'no read replicas'}${was ? ` instead of ${was}` : ''}`
+    case 'readReplicas': return value ? `${name}: ${count(value, 'read replica')}${was ? ` instead of ${was}` : ''}` : `${name}: remove its ${count(was, 'read replica')}`
     case 'shards': return value > 1 ? `${name}: split into ${value} shards${was > 1 ? ` instead of ${was}` : ''}` : `${name}: no longer split into shards`
     case 'maxReplicas': return value ? `${name}: autoscale up to ${count(value, 'replica')}` : `${name}: no autoscaling`
     case 'capacity': return `${name}: ${data?.kind === 'queue' ? 'drain' : 'let through'} ${value.toLocaleString('en-US')} req/s instead of ${was.toLocaleString('en-US')}`
