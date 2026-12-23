@@ -1,16 +1,17 @@
 import { useState } from 'react'
 import { challengeIssue } from './challengeRules'
 import { costOf, layouts, optionOf, sized, type Plan } from './cheapest'
-import type { Design } from './design'
+import { toGraph, type Design } from './design'
 import { challengeLink } from './navigation'
 import { MAX_NAME, MAX_TASK, packChallenge, shareable, targetsText } from './sharedChallenge'
-import { api, type Catalog, type Profile } from './sim'
+import { api, type Catalog, type Profile, type Report } from './sim'
 import { checkSlo, hasSlo, type SloCheck } from './slo'
 
 const usd = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`
 const list = new Intl.ListFormat('en-GB')
 
-type Made = { key: string; link: string; missed: SloCheck[]; cheapest: number | null; possible: boolean }
+// searched is false if the design is too large to look for an answer.
+type Made = { key: string; link: string; missed: SloCheck[]; searched: boolean; cheapest: number | null; possible: boolean }
 
 // ChallengeMaker turns the design, its load test and its targets into a challenge to share by link.
 export function ChallengeMaker({ design, snapshot, catalog, profile, onCopy }: {
@@ -37,18 +38,22 @@ export function ChallengeMaker({ design, snapshot, catalog, profile, onCopy }: {
     setMade(null)
     setWorking(true)
     const test = shareable(profile)
+    const graph = toGraph(design.nodes, design.edges, design.requestTypes)
     const options = layouts({ nodes: design.nodes, edges: design.edges, requestTypes: design.requestTypes ?? [] }, catalog)
     try {
-      // The search says how the design does now, and whether anything meets the targets.
-      const plan = await api<Plan>('/api/cheapest', { options: options.map(optionOf), profile: test, goals: { p99Ms: slo.p99Ms, errorRate: slo.errorRate } })
-      const best = sized(options[plan.option], plan.settings ?? [])
-      const cheapest = plan.met ? costOf(best, plan.then) : null
+      const [now, plan] = await Promise.all([
+        api<Report>('/api/loadtest', { graph, profile: test }),
+        api<Plan>('/api/cheapest', { options: options.map(optionOf), profile: test, goals: { p99Ms: slo.p99Ms, errorRate: slo.errorRate } }).catch(() => null),
+      ])
+      const best = plan && sized(options[plan.option], plan.settings ?? [])
+      const cheapest = plan?.met ? costOf(best!, plan.then) : null
       setMade({
         key,
         link: location.origin + challengeLink(packChallenge({ name, task, design, profile: test, catchUp })),
-        missed: checkSlo(plan.now, slo, costOf(options[0], plan.now), catchUp).filter((c) => !c.pass),
+        missed: checkSlo(now, slo, costOf(options[0], now), catchUp).filter((c) => !c.pass),
+        searched: plan !== null,
         cheapest,
-        possible: cheapest !== null && checkSlo(plan.then, slo, cheapest, catchUp).every((c) => c.pass) && !challengeIssue(best, design, catalog, test.outages),
+        possible: cheapest !== null && checkSlo(plan!.then, slo, cheapest, catchUp).every((c) => c.pass) && !challengeIssue(best!, design, catalog, test.outages),
       })
     } catch (e) {
       setError((e as Error).message)
@@ -86,7 +91,7 @@ export function ChallengeMaker({ design, snapshot, catalog, profile, onCopy }: {
   )
 }
 
-function Result({ made: { link, missed, cheapest, possible }, limit, onCopy }: { made: Made; limit?: number; onCopy: (link: string) => void }) {
+function Result({ made: { link, missed, searched, cheapest, possible }, limit, onCopy }: { made: Made; limit?: number; onCopy: (link: string) => void }) {
   if (!missed.length) {
     return (
       <section className="fit__result" aria-live="polite">
@@ -102,7 +107,7 @@ function Result({ made: { link, missed, cheapest, possible }, limit, onCopy }: {
         As it stands, the design misses {list.format(missed.map((c) => `${c.label === 'p99 latency' ? c.label : c.label.toLowerCase()} (${c.actual})`))}.{' '}
         {possible ? `It can be solved: the cheapest answer the search found costs ${usd(cheapest!)} a month.`
           : cheapest !== null && limit !== undefined && cheapest > limit ? `The cheapest answer the search found costs ${usd(cheapest)} a month, over your target. Raise the target, or make sure that you know a cheaper way.`
-            : 'The search found no answer. Solve it yourself before you share it.'}
+            : `${searched ? 'The search found no answer.' : 'The design is too large to search for an answer.'} Solve it yourself before you share it.`}
       </p>
       <div className="result__actions">
         <button className="btn btn--primary" onClick={() => onCopy(link)}>Copy challenge link</button>
