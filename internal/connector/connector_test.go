@@ -239,6 +239,11 @@ func TestToolsOverMCP(t *testing.T) {
 	if test.Report.Profile.PeakRPS != 0 || test.Report.FinalThroughput != 0 {
 		t.Fatalf("zero-load test returned %+v", test.Report)
 	}
+	call("run_load_test", map[string]any{"link": monolith, "profile": map[string]any{"type": "soak", "peakRps": 100, "outages": []map[string]any{
+		{"node": "db", "atS": 10, "forS": 10, "slower": 3}, {"node": "app", "atS": 40, "forS": 5}}}}, &test)
+	if test.Report.MaxErrorRate < 0.99 || len(test.Report.Profile.Outages) != 2 || test.Report.Profile.Outages[0].Slower != 3 {
+		t.Fatalf("test with failures returned %+v", test.Report)
+	}
 
 	var fix FixOut
 	call("apply_fixes", map[string]any{"link": monolith, "changes": []ai.Change{{Op: "set_param", NodeID: "app", Field: "replicas", Value: 3}}}, &fix)

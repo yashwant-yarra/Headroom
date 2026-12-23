@@ -1,5 +1,7 @@
 import { Fragment, useState } from 'react'
-import type { Profile, Report, RequestReport, RequestSummary } from './sim'
+import { OutageFields } from './OutageFields'
+import { outageText } from './outages'
+import type { Outage, Profile, Report, RequestReport, RequestSummary } from './sim'
 import type { Slo, SloCheck } from './slo'
 import { fmt, heat, ms } from './SysNode'
 
@@ -21,7 +23,7 @@ export function LoadTestPanel({ rps, canRun, report, running, error, onRun, labe
   baseline: Baseline | null
   onPin: () => void
   onUnpin: () => void
-  components: string[] // ids that can be taken down
+  components: string[] // ids that can fail
   canRun: boolean
   report: Report | null
   running: boolean
@@ -30,14 +32,15 @@ export function LoadTestPanel({ rps, canRun, report, running, error, onRun, labe
   labelOf: (id: string) => string
   onHighlight: (id: string) => void
 }) {
-  const [profile, setProfile] = useState<Omit<Profile, 'peakRps' | 'outage'> & { peakRps?: number }>(() => {
-    const { outage: _, ...rest } = initialProfile ?? { type: 'ramp', startRps: 0, durationS: 60 }
+  const [profile, setProfile] = useState<Omit<Profile, 'peakRps' | 'outages'> & { peakRps?: number }>(() => {
+    const { outages: _, ...rest } = initialProfile ?? { type: 'ramp', startRps: 0, durationS: 60 }
     return rest
   })
   const set = (patch: Partial<Profile>) => setProfile((p) => ({ ...p, ...patch }))
   const num = (v: string, max: number) => Math.min(max, Math.max(0, Number(v) || 0))
   const peakRps = profile.peakRps ?? Math.min(1e6, Math.max(100, rps * 3))
-  const [outage, setOutage] = useState(initialProfile?.outage ?? { node: '', atS: 20, forS: 10 })
+  const [planned, setOutages] = useState<Outage[]>(initialProfile?.outages ?? [])
+  const outages = planned.filter((o) => components.includes(o.node)) // a deleted component can't fail
   const target = (key: keyof Slo, scale = 1) => (
     <input type="number" min={0} placeholder="any" value={slo[key] === undefined ? '' : +(slo[key]! * scale).toFixed(4)}
       onChange={(e) => {
@@ -46,8 +49,7 @@ export function LoadTestPanel({ rps, canRun, report, running, error, onRun, labe
         onSlo(e.target.value === '' || !Number.isFinite(v) || v < 0 ? rest : { ...rest, [key]: v / scale })
       }} />
   )
-  const outageNode = components.includes(outage.node) ? outage.node : ''
-  const outageOK = !outageNode || outage.atS < profile.durationS
+  const outagesOK = outages.every((o) => o.atS < profile.durationS)
 
   return (
     <div className="loadtest">
@@ -85,30 +87,8 @@ export function LoadTestPanel({ rps, canRun, report, running, error, onRun, labe
           <label className="field"><span className="field__label">Cost under $/mo</span>{target('costPerMonth')}</label>
         </div>
       </fieldset>
-      <fieldset className="inspector__group">
-        <legend className="field__label">Outage</legend>
-        <label className="field">
-          <span className="field__label">Take a component down</span>
-          <select value={outageNode} onChange={(e) => setOutage((o) => ({ ...o, node: e.target.value }))}>
-            <option value="">No outage</option>
-            {components.map((id) => <option key={id} value={id}>{labelOf(id)}</option>)}
-          </select>
-        </label>
-        {outageNode && (
-          <div className="row3">
-            <label className="field">
-              <span className="field__label">At second</span>
-              <input type="number" min={0} max={600} value={outage.atS} onChange={(e) => setOutage((o) => ({ ...o, atS: num(e.target.value, 600) }))} />
-            </label>
-            <label className="field">
-              <span className="field__label">For seconds</span>
-              <input type="number" min={1} max={600} value={outage.forS} onChange={(e) => setOutage((o) => ({ ...o, forS: Math.max(1, num(e.target.value, 600)) }))} />
-            </label>
-          </div>
-        )}
-        {!outageOK && <p className="field__hint">The outage has to start before the test ends.</p>}
-      </fieldset>
-      <button className="btn btn--primary" onClick={() => onRun({ ...profile, peakRps, ...(outageNode ? { outage: { ...outage, node: outageNode } } : {}) })} disabled={running || !canRun || !outageOK}>
+      <OutageFields outages={outages} onChange={setOutages} components={components} labelOf={labelOf} durationS={profile.durationS} />
+      <button className="btn btn--primary" onClick={() => onRun({ ...profile, peakRps, ...(outages.length ? { outages } : {}) })} disabled={running || !canRun || !outagesOK}>
         {running ? 'Running load test…' : 'Run load test'}
       </button>
       {error && <p className="error" role="alert">{error}</p>}
@@ -150,8 +130,12 @@ function Result({ report, labelOf, onHighlight, checks, cost, baseline, onPin, o
         )}
         Worst latency {ms(report.peakLatencyMs)} (p99 {ms(report.peakP99Ms)}), worst failure rate {Math.round(report.maxErrorRate * 100)}%.
         {!!report.atLimit?.length && ` ${report.atLimit.map(labelOf).join(' and ')} reached the limit on requests at once. Look for a slow component downstream.`}
-        {report.profile.outage && ` ${labelOf(report.profile.outage.node)} was down from ${report.profile.outage.atS} s for ${report.profile.outage.forS} s.`}
       </p>
+      {!!report.profile.outages?.length && (
+        <ul className="result__outages" aria-label="What went wrong in this test">
+          {report.profile.outages.map((o, i) => <li key={i}>{outageText(o, labelOf(o.node))}</li>)}
+        </ul>
+      )}
       {!!checks?.length && (
         <section aria-label="Targets">
           <h4 className={`result__sub slo${missed ? ' slo--miss' : ' slo--pass'}`}>{missed ? `Misses ${missed} of ${checks.length} targets` : 'Meets every target'}</h4>
@@ -284,11 +268,13 @@ function Chart({ report, baseline }: { report: Report; baseline?: Report }) {
   const maxP99 = Math.max(...s.map((p) => p.p99Ms), ...b.map((p) => p.p99Ms), 1e-9)
   const p99Of = (series: Report['series']) => series.map((p) => `${x(p.t)},${H - (p.p99Ms / maxP99) * (H - 6) - 1}`).join(' ') // own scale: ms, not req/s
   const p99Line = p99Of(s)
-  const out = report.profile.outage
+  const outages = report.profile.outages ?? []
   return (
     <figure className="chart">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Offered and served requests per second over the test">
-        {out && <rect className="chart__outage" x={x(out.atS)} width={Math.max(1, x(Math.min(out.atS + out.forS, maxT)) - x(out.atS))} y={0} height={H} />}
+        {outages.map((o, i) => (
+          <rect key={i} className="chart__outage" x={x(o.atS)} width={Math.max(1, x(Math.min(o.atS + o.forS, maxT)) - x(o.atS))} y={0} height={H} />
+        ))}
         {b.length > 1 && <polyline className="chart__base" points={b.map((p) => `${x(p.t)},${y(p.throughput)}`).join(' ')} />}
         {b.length > 1 && <polyline className="chart__base chart__base--p99" points={p99Of(b)} />}
         <polygon className="chart__fail" points={`${line((p) => p.rps)} ${s.map((p) => `${x(p.t)},${y(p.rps * (1 - p.errorRate))}`).reverse().join(' ')}`} />
@@ -302,7 +288,7 @@ function Chart({ report, baseline }: { report: Report; baseline?: Report }) {
         <span className="key key--offered">Sent</span>
         <span className="key key--fail">Failed</span>
         <span className="key key--p99">p99 (peak {ms(maxP99)})</span>
-        {out && <span className="key key--outage">Outage</span>}
+        {!!outages.length && <span className="key key--outage">Component trouble</span>}
         {b.length > 1 && <span className="key key--base">Baseline</span>}
         <span className="chart__axis">{fmt(maxR)} req/s peak over {Math.round(maxT)} s</span>
       </figcaption>

@@ -151,11 +151,11 @@ func TestServesMCP(t *testing.T) {
 
 func TestLoadTestOutage(t *testing.T) {
 	ts := testServer(new(string))
-	body := `{"graph":` + graph + `,"profile":{"type":"soak","peakRps":100,"durationS":20,"outage":{"node":"app","atS":5,"forS":5}}}`
+	body := `{"graph":` + graph + `,"profile":{"type":"soak","peakRps":100,"durationS":20,"outages":[{"node":"app","atS":5,"forS":5}]}}`
 	if code, out := post(t, ts, "/api/loadtest", body, nil); code != 200 || out["maxErrorRate"].(float64) < 0.99 {
 		t.Fatalf("outage should fail every request while the app is down, got %d %v", code, out)
 	}
-	bad := `{"graph":` + graph + `,"profile":{"type":"soak","peakRps":100,"durationS":20,"outage":{"node":"nope","atS":5,"forS":5}}}`
+	bad := `{"graph":` + graph + `,"profile":{"type":"soak","peakRps":100,"durationS":20,"outages":[{"node":"nope","atS":5,"forS":5}]}}`
 	if code, _ := post(t, ts, "/api/loadtest", bad, nil); code != 400 {
 		t.Fatalf("unknown outage node should be rejected, got %d", code)
 	}

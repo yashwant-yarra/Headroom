@@ -369,6 +369,8 @@ type ProfileIn struct {
 	Type      string   `json:"type,omitempty" jsonschema:"ramp (default), spike, or soak"`
 	PeakRPS   *float64 `json:"peakRps,omitempty" jsonschema:"total requests per second at the peak; default 3x the design's traffic"`
 	DurationS *float64 `json:"durationS,omitempty" jsonschema:"seconds to simulate, up to 600; default 60"`
+
+	Outages []engine.Outage `json:"outages,omitempty" jsonschema:"up to 10 failures during the test: node is the component's id, atS the second it starts, forS how many seconds it lasts. The component is down, unless lost (share of capacity lost, 0..1) or slower (times longer each request takes, 1..100) says it only struggles."`
 }
 
 type TestIn struct {
@@ -411,6 +413,9 @@ func profile(p *ProfileIn, designRPS float64) engine.Profile {
 	}
 	if out.Type != "ramp" {
 		out.StartRPS = designRPS
+	}
+	if p != nil {
+		out.Outages = p.Outages
 	}
 	return out
 }

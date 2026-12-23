@@ -104,8 +104,9 @@ export function step(dt: number): SimState | null {
   return s ? JSON.parse(s) : null
 }
 
-export type Outage = { node: string; atS: number; forS: number }
-export type Profile = { type: 'ramp' | 'spike' | 'soak'; startRps: number; peakRps: number; durationS: number; outage?: Outage }
+// The component is down unless lost (share of capacity) or slower (times longer per request) says it only struggles.
+export type Outage = { node: string; atS: number; forS: number; lost?: number; slower?: number }
+export type Profile = { type: 'ramp' | 'spike' | 'soak'; startRps: number; peakRps: number; durationS: number; outages?: Outage[] }
 export type RequestSummary = {
   peakRps: number
   maxErrorRate: number

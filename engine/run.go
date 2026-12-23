@@ -8,17 +8,44 @@ import (
 )
 
 type Profile struct {
-	Type      string  `json:"type"` // ramp | spike | soak
-	StartRPS  float64 `json:"startRps"`
-	PeakRPS   float64 `json:"peakRps"`
-	DurationS float64 `json:"durationS"`
-	Outage    *Outage `json:"outage,omitempty"` // take one component down for part of the test
+	Type      string   `json:"type"` // ramp | spike | soak
+	StartRPS  float64  `json:"startRps"`
+	PeakRPS   float64  `json:"peakRps"`
+	DurationS float64  `json:"durationS"`
+	Outages   []Outage `json:"outages,omitempty"` // what goes wrong during the test
 }
 
+// Outage is trouble with one component for part of a test. It is down unless Lost or Slower
+// says it only struggles.
 type Outage struct {
-	Node string  `json:"node"`
-	AtS  float64 `json:"atS"`
-	ForS float64 `json:"forS"`
+	Node   string  `json:"node"`
+	AtS    float64 `json:"atS"`
+	ForS   float64 `json:"forS"`
+	Lost   float64 `json:"lost,omitempty"`   // share of its capacity lost
+	Slower float64 `json:"slower,omitempty"` // times longer each request takes, which cuts its capacity by as much
+}
+
+const maxOutages = 10
+
+func (o Outage) validate(durationS float64) error {
+	if math.IsNaN(o.AtS) || math.IsNaN(o.ForS) || o.AtS < 0 || o.ForS <= 0 || o.AtS >= durationS {
+		return errors.New("an outage must start within the test and last more than 0s")
+	}
+	if math.IsNaN(o.Lost) || o.Lost < 0 || o.Lost > 1 {
+		return errors.New("an outage can take 0..1 of a component's capacity")
+	}
+	if math.IsNaN(o.Slower) || o.Slower != 0 && (o.Slower < 1 || o.Slower > 100) {
+		return errors.New("an outage can make a component 1..100 times slower")
+	}
+	return nil
+}
+
+// apply adds the outage to what a component has already lost.
+func (o Outage) apply(lost, slower float64) (float64, float64) {
+	if o.Lost == 0 && o.Slower <= 1 {
+		return 1, slower
+	}
+	return lost + (1-lost)*o.Lost, slower * max(1, o.Slower)
 }
 
 type Sample struct {
@@ -93,8 +120,13 @@ func (p Profile) Validate() error {
 			return fmt.Errorf("rps must be 0..1e6")
 		}
 	}
-	if o := p.Outage; o != nil && (math.IsNaN(o.AtS) || math.IsNaN(o.ForS) || o.AtS < 0 || o.ForS <= 0 || o.AtS >= p.DurationS) {
-		return fmt.Errorf("outage must start within the test and last more than 0s")
+	if len(p.Outages) > maxOutages {
+		return fmt.Errorf("at most %d outages are supported", maxOutages)
+	}
+	for _, o := range p.Outages {
+		if err := o.validate(p.DurationS); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -126,12 +158,13 @@ func Run(g Graph, p Profile) (Report, error) {
 	if !slices.ContainsFunc(g.Nodes, func(n Node) bool { return n.Kind == Client }) {
 		return Report{}, errors.New("nothing sends traffic in this design: add a Users component")
 	}
-	outage := -1
-	if p.Outage != nil {
-		outage = slices.IndexFunc(g.Nodes, func(n Node) bool { return n.ID == p.Outage.Node })
-		if outage < 0 || g.Nodes[outage].Kind == Client {
-			return Report{}, fmt.Errorf("outage node %q is not a component in the graph", p.Outage.Node)
+	troubled := map[int][]Outage{} // by node index
+	for _, o := range p.Outages {
+		i := slices.IndexFunc(g.Nodes, func(n Node) bool { return n.ID == o.Node })
+		if i < 0 || g.Nodes[i].Kind == Client {
+			return Report{}, fmt.Errorf("outage node %q is not a component in the graph", o.Node)
 		}
+		troubled[i] = append(troubled[i], o)
 	}
 	r := Report{Profile: p, PeakUtil: map[string]float64{}}
 	for i, req := range g.RequestTypes {
@@ -153,12 +186,12 @@ func Run(g Graph, p Profile) (Report, error) {
 		}
 		target := p.target(t)
 		s.SetTotalRPS(target)
-		if outage >= 0 {
-			o := p.Outage
-			if t > o.AtS && t <= o.AtS+o.ForS {
-				s.SetDegraded(o.Node, 1)
-			} else {
-				s.SetDegraded(o.Node, g.Nodes[outage].Degraded)
+		for i, outages := range troubled {
+			s.degraded[i], s.slower[i] = g.Nodes[i].Degraded, 1
+			for _, o := range outages {
+				if t > o.AtS && t <= o.AtS+o.ForS {
+					s.degraded[i], s.slower[i] = o.apply(s.degraded[i], s.slower[i])
+				}
 			}
 		}
 		st = s.Step(dt)

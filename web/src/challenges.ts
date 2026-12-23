@@ -1,3 +1,4 @@
+import { sameOutages } from './outages'
 import { scenarios, type Scenario } from './scenarios'
 import type { Profile } from './sim'
 import type { Slo } from './slo'
@@ -22,7 +23,7 @@ export const challenges: Challenge[] = [
     id: 'lose-a-server',
     name: 'Lose a server, keep serving',
     blurb: 'App Server 1 goes down for 30 s at 800 req/s. Keep failures under 1% and p99 under 1 s.',
-    profile: { type: 'soak', startRps: 0, peakRps: 800, durationS: 60, outage: { node: 'app-1', atS: 15, forS: 30 } },
+    profile: { type: 'soak', startRps: 0, peakRps: 800, durationS: 60, outages: [{ node: 'app-1', atS: 15, forS: 30 }] },
     slo: { p99Ms: 1000, errorRate: 0.01 },
   }),
   from('flash-sale', {
@@ -59,8 +60,6 @@ export function markPassed(id: string) {
 // A run counts only if it used the challenge's own load test.
 export function isChallengeRun(c: Challenge, p: Profile) {
   const want = c.profile
-  const o = p.outage
   return p.type === want.type && p.peakRps === want.peakRps && p.durationS === want.durationS &&
-    (p.type === 'soak' || p.startRps === want.startRps) &&
-    o?.node === want.outage?.node && o?.atS === want.outage?.atS && o?.forS === want.outage?.forS
+    (p.type === 'soak' || p.startRps === want.startRps) && sameOutages(p.outages, want.outages)
 }

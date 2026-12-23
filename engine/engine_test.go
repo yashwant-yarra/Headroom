@@ -2,6 +2,7 @@ package engine
 
 import (
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -449,15 +450,71 @@ func TestTailLatencyIsOrdered(t *testing.T) {
 func TestOutageWindowInLoadTest(t *testing.T) {
 	g := twinServers(100, nil)
 	g.Edges = []Edge{{From: "u", To: "lb"}, {From: "lb", To: "a"}} // no redundancy
-	r, err := Run(g, Profile{Type: "soak", PeakRPS: 100, DurationS: 30, Outage: &Outage{Node: "a", AtS: 10, ForS: 5}})
+	r, err := Run(g, Profile{Type: "soak", PeakRPS: 100, DurationS: 30, Outages: []Outage{{Node: "a", AtS: 10, ForS: 5}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r.MaxErrorRate < 0.99 || r.Series[len(r.Series)-1].ErrorRate != 0 {
 		t.Fatalf("expected full outage then recovery: max err %v, final %+v", r.MaxErrorRate, r.Series[len(r.Series)-1])
 	}
-	if _, err := Run(g, Profile{Type: "soak", PeakRPS: 100, DurationS: 30, Outage: &Outage{Node: "u", AtS: 1, ForS: 1}}); err == nil {
-		t.Fatal("an outage on a client should be rejected")
+	for name, outages := range map[string][]Outage{
+		"on a client":         {{Node: "u", AtS: 1, ForS: 1}},
+		"on nothing":          {{Node: "ghost", AtS: 1, ForS: 1}},
+		"after the test":      {{Node: "a", AtS: 30, ForS: 1}},
+		"for no time":         {{Node: "a", AtS: 1}},
+		"losing over 100%":    {{Node: "a", AtS: 1, ForS: 1, Lost: 1.1}},
+		"faster than usual":   {{Node: "a", AtS: 1, ForS: 1, Slower: 0.5}},
+		"far too slow":        {{Node: "a", AtS: 1, ForS: 1, Slower: 101}},
+		"second of two wrong": {{Node: "a", AtS: 1, ForS: 1}, {Node: "a", AtS: -1, ForS: 1}},
+		"too many":            slices.Repeat([]Outage{{Node: "a", AtS: 1, ForS: 1}}, maxOutages+1),
+	} {
+		if _, err := Run(g, Profile{Type: "soak", PeakRPS: 100, DurationS: 30, Outages: outages}); err == nil {
+			t.Errorf("an outage %s should be rejected", name)
+		}
+	}
+}
+
+// at returns the sample taken when second s of the test ended.
+func (r Report) at(s int) Sample { return r.Series[s-1] }
+
+func TestSeveralOutagesInOneTest(t *testing.T) {
+	r, err := Run(monolith(200, 1), Profile{Type: "soak", PeakRPS: 200, DurationS: 100, Outages: []Outage{
+		{Node: "app", AtS: 10, ForS: 5},               // down
+		{Node: "app", AtS: 30, ForS: 10, Lost: 0.5},   // 150 of 300 req/s left
+		{Node: "db", AtS: 60, ForS: 10, Slower: 5},    // 100 of 500 req/s left
+		{Node: "db", AtS: 65, ForS: 10, Lost: 0.9999}, // overlaps, and outlasts, the slowdown
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		s      int
+		failed float64
+	}{{9, 0}, {14, 1}, {25, 0}, {39, 0.25}, {55, 0}, {64, 0.5}, {69, 1}, {74, 1}, {95, 0}} {
+		if got := r.at(want.s).ErrorRate; math.Abs(got-want.failed) > 0.02 {
+			t.Errorf("at %d s: want %.0f%% of requests failing, got %.1f%%", want.s, want.failed*100, got*100)
+		}
+	}
+	if r.at(63).LatencyMs < 5*r.at(55).LatencyMs {
+		t.Errorf("a slowed database should slow every request: %v ms, usually %v ms", r.at(63).LatencyMs, r.at(55).LatencyMs)
+	}
+}
+
+func TestSlowdownKeepsTheSameWorkers(t *testing.T) {
+	// 5 times slower is the same as a component built with 5 times the latency and a fifth of the capacity.
+	slowed, err := New(monolith(80, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slowed.slower[2] = 5
+	g := monolith(80, 1)
+	g.Nodes[2].LatencyMs, g.Nodes[2].Capacity = 5*g.Nodes[2].LatencyMs, g.Nodes[2].Capacity/5
+	built, _ := New(g)
+	for range 300 {
+		a, b := slowed.Step(tick), built.Step(tick)
+		if math.Abs(a.LatencyMs-b.LatencyMs) > 1e-6 || a.Nodes["db"].Util != b.Nodes["db"].Util {
+			t.Fatalf("got %+v, want %+v", a, b)
+		}
 	}
 }
 
