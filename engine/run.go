@@ -102,6 +102,7 @@ type Report struct {
 	MaxErrorRate    float64            `json:"maxErrorRate"`
 	PeakLatencyMs   float64            `json:"peakLatencyMs"`
 	PeakP99Ms       float64            `json:"peakP99Ms"`
+	Slowest         *Slowest           `json:"slowest,omitempty"`      // where the time went when responses took longest
 	PeakReplicas    map[string]float64 `json:"peakReplicas,omitempty"` // autoscaled components only
 	AtLimit         []string           `json:"atLimit,omitempty"`      // servers that held as many requests at once as they can
 	FinalLatencyMs  float64            `json:"finalLatencyMs"`
@@ -254,7 +255,10 @@ func Run(g Graph, p Profile) (Report, error) {
 			r.BreakingRPS, r.BreakingAtS = st.ClientRPS, t
 		}
 		r.MaxErrorRate = math.Max(r.MaxErrorRate, st.ErrorRate)
-		r.PeakLatencyMs = math.Max(r.PeakLatencyMs, st.LatencyMs)
+		if st.LatencyMs > r.PeakLatencyMs {
+			r.PeakLatencyMs = st.LatencyMs
+			r.Slowest = &Slowest{AtS: t, RPS: st.ClientRPS, LatencyMs: st.LatencyMs, TimeSpent: s.TimeSpent()}
+		}
 		r.PeakP99Ms = math.Max(r.PeakP99Ms, st.P99Ms)
 		for i := range r.RequestTypes {
 			req := &r.RequestTypes[i]

@@ -50,7 +50,8 @@ type State struct {
 	P99Ms      float64                 `json:"p99Ms"`
 	Nodes      map[string]NodeState    `json:"nodes"`
 	Requests   map[string]RequestStats `json:"requests,omitempty"`
-	EdgeFlow   []float64               `json:"edgeFlow"` // rps per graph edge, same order as Graph.Edges
+	EdgeFlow   []float64               `json:"edgeFlow"`       // rps per graph edge, same order as Graph.Edges
+	Time       *TimeSpent              `json:"time,omitempty"` // for the live preview
 }
 
 const (
@@ -87,6 +88,7 @@ type Sim struct {
 	rps       []float64
 	backlog   [][maxLanes]float64
 	flows     [][maxLanes]requestFlow
+	delays    []delay // time spent in each node itself
 	t         float64
 
 	load              []float64 // steady load that would explain each node's current line of waiting requests
@@ -112,7 +114,7 @@ func New(g Graph) (*Sim, error) {
 	n := len(g.Nodes)
 	s := &Sim{g: g, order: order, edgeTo: make([]int, len(g.Edges)),
 		baseRPS: make([]float64, n), rps: make([]float64, n),
-		backlog: make([][maxLanes]float64, n), flows: make([][maxLanes]requestFlow, n),
+		backlog: make([][maxLanes]float64, n), flows: make([][maxLanes]requestFlow, n), delays: make([]delay, n),
 		load: make([]float64, n), degraded: make([]float64, n), slower: make([]float64, n), replicas: make([]float64, n), overFor: make([]float64, n),
 		underFor: make([]float64, n), failPrev: make([]float64, n), attempts: make([]float64, n),
 		breakerLeft: make([]float64, n), warm: make([]float64, n), edgeLat: make([]float64, len(g.Edges)),
@@ -305,7 +307,8 @@ func (s *Sim) Step(dt float64) State {
 	nodes := s.g.Nodes
 	clear(s.flows)
 	st := State{T: s.t, Nodes: make(map[string]NodeState, len(nodes)), EdgeFlow: make([]float64, len(s.g.Edges))}
-	delays := make([]delay, len(nodes)) // time spent in each node itself
+	delays := s.delays
+	clear(delays)
 
 	for _, i := range s.order {
 		n, latency := nodes[i], s.latency(i)

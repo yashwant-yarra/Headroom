@@ -845,3 +845,63 @@ func TestLongTestsShowShortFailures(t *testing.T) {
 		t.Fatal("two seconds of a day should still show in the samples")
 	}
 }
+
+func TestTimeSpentAddsUp(t *testing.T) {
+	designs := accuracyDesigns()
+	troubled := monolith(100, 2)
+	troubled.Nodes[2].TimeoutMs, troubled.Nodes[2].Retries, troubled.Nodes[2].Degraded = 60, 2, 0.6
+	designs["timeouts and retries"] = troubled
+	designs["database down"] = monolith(100, 2)
+	designs["database down"].Nodes[2].Degraded = 1
+	designs["held requests"] = limited(100, 60, 200)
+	queued := monolith(100, 4)
+	queued.Nodes = append(queued.Nodes, node("q", Queue, nil))
+	queued.Edges = []Edge{{From: "u", To: "app"}, {From: "app", To: "q"}, {From: "q", To: "db"}}
+	queued.RequestTypes = []RequestType{{ID: "read", Weight: 1}, {ID: "email", Weight: 1, QueueableShare: 0.5}}
+	designs["queued work"] = queued
+	for name, g := range designs {
+		full := fullLoad(t, g)
+		if math.IsInf(full, 1) || full < 1 {
+			full = 300
+		}
+		for _, load := range []float64{0.2, 0.9, 1.3} {
+			s, _ := New(g)
+			s.SetTotalRPS(load * full)
+			for range 200 {
+				st, spent := s.Step(tick), s.TimeSpent()
+				sum := spent.NetworkMs
+				for id, part := range spent.Nodes {
+					if part.WorkMs < 0 || part.WaitMs < 0 {
+						t.Fatalf("%s: %s spends %+v", name, id, part)
+					}
+					sum += part.WorkMs + part.WaitMs
+				}
+				if math.Abs(sum-st.LatencyMs) > 1e-6*st.LatencyMs {
+					t.Fatalf("%s: parts add up to %v ms of %v ms", name, sum, st.LatencyMs)
+				}
+			}
+		}
+	}
+}
+
+func TestTimeSpentNamesTheCause(t *testing.T) {
+	far := accuracyDesigns()["distant region"]
+	r, err := Run(far, Profile{Type: "ramp", StartRPS: 10, PeakRPS: 100, DurationS: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Slowest.NetworkMs; math.Abs(got-80) > 1e-6 {
+		t.Errorf("the connection takes 80 ms, got %v", got)
+	}
+	// A cache answers most requests, so its database takes less of the average response.
+	cached := Graph{Nodes: []Node{node("u", Client, func(n *Node) { n.RPS = 10 }), node("c", Cache, func(n *Node) { n.HitRate, n.LatencyMs = 0.8, 1 }), node("db", Database, func(n *Node) { n.LatencyMs = 50 })},
+		Edges: []Edge{{From: "u", To: "c"}, {From: "c", To: "db"}}}
+	if r, _ = Run(cached, Profile{Type: "soak", PeakRPS: 1, DurationS: 5}); math.Abs(r.Slowest.Nodes["db"].WorkMs-10) > 0.01 {
+		t.Errorf("a fifth of requests spend 50 ms in the database, got %+v", r.Slowest.Nodes["db"])
+	}
+	// Overloaded, the time goes to waiting for the busy component.
+	r, _ = Run(monolith(100, 1), Profile{Type: "soak", PeakRPS: 400, DurationS: 30})
+	if app := r.Slowest.Nodes["app"]; app.WaitMs < 0.8*r.PeakLatencyMs {
+		t.Errorf("want most of %v ms spent waiting for the app, got %+v", r.PeakLatencyMs, app)
+	}
+}
