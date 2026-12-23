@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Edge } from '@xyflow/react'
-import { latencyOf, type SysNode } from './design'
+import { latencyOf, wholeNumbers, type SysNode } from './design'
 import { providerOf, serviceById } from './services'
 import type { Catalog, NodeParams, NodeState } from './sim'
 import { fmt, Glyph } from './SysNode'
@@ -14,6 +14,7 @@ const fields: Record<string, Field[]> = {
     { key: 'replicas', label: 'Replicas', hint: 'identical instances sharing the load', min: 1, max: 1000, step: 1 },
     { key: 'latencyMs', label: 'Base latency', hint: 'ms per request when idle', min: 0, max: 10000, step: 1 },
   ],
+  server: [{ key: 'maxConcurrent', label: 'Max requests at once', hint: 'per replica, like a thread pool; a request counts until every component it calls has answered', min: 0, max: 1e6, step: 10, placeholder: 'no limit' }],
   cache: [
     { key: 'hitRate', label: 'Hit rate', hint: 'share of requests answered without the database', min: 0, max: 1, step: 0.05, pct: true },
     { key: 'warmupS', label: 'Warm-up time', hint: 'seconds an empty cache takes to reach its hit rate; restarts empty it', min: 0, max: 3600, step: 5, placeholder: 'always warm' },
@@ -123,7 +124,7 @@ export function Inspector({ node, edge, live, catalog, onChange, onDelete, onEdg
                   onChange={(e) => {
                     const raw = Number(e.target.value)
                     if (!Number.isFinite(raw)) return
-                    const v = f.pct ? raw / 100 : f.key === 'replicas' || f.key === 'retries' || f.key === 'maxReplicas' || f.key === 'readReplicas' ? Math.round(raw) : raw
+                    const v = f.pct ? raw / 100 : wholeNumbers.has(f.key) ? Math.round(raw) : raw
                     onChange({ [f.key]: Math.min(f.max, Math.max(f.min, v)) })
                   }}
                 />
@@ -138,6 +139,7 @@ export function Inspector({ node, edge, live, catalog, onChange, onDelete, onEdg
           <dt>Arriving</dt><dd>{fmt(live.in)} req/s</dd>
           <dt>Served</dt><dd>{fmt(live.out)} req/s</dd>
           <dt>Waiting</dt><dd>{fmt(live.backlog)}</dd>
+          {live.inProgress !== undefined && <><dt>In progress</dt><dd>{fmt(live.inProgress)}{!!d.maxConcurrent && ` of ${fmt(d.maxConcurrent * live.replicas * (1 - (live.degraded ?? 0)))}`}</dd></>}
           <dt>Latency here</dt><dd>{Math.round(live.latencyMs)} ms</dd>
           <dt>Replicas now</dt><dd>{live.replicas}</dd>
           {!!live.retried && live.retried > 0.5 && <><dt>Retries</dt><dd>{fmt(live.retried)} req/s</dd></>}

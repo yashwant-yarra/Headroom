@@ -326,8 +326,10 @@ func TestEdgeLatencyAndTargetsSurviveConnectorEdits(t *testing.T) {
 		{Op: "insert_between", Kind: "cache", From: "app", To: "db"},
 		{Op: "set_param", NodeID: "db", Field: "readReplicas", Value: 2},
 		{Op: "set_param", NodeID: "db", Field: "breakerThreshold", Value: 0.3},
+		{Op: "set_param", NodeID: "app", Field: "maxConcurrent", Value: 199.6},
+		{Op: "set_param", NodeID: "app", Field: "maxConcurrent", Value: 2e6}, // over the maximum
 	})
-	if skipped != 0 {
+	if skipped != 1 {
 		t.Fatalf("skipped %d", skipped)
 	}
 	link, err := fixed.Encode()
@@ -345,7 +347,7 @@ func TestEdgeLatencyAndTargetsSurviveConnectorEdits(t *testing.T) {
 	if p := reopened.Nodes[2].Params; p.ReadReplicas != 2 || p.BreakerThreshold != 0.3 {
 		t.Fatalf("db params %+v", p)
 	}
-	if _, err := Decode(link); err != nil {
-		t.Fatal(err)
+	if p := reopened.Nodes[1].Params; p.MaxConcurrent != 200 {
+		t.Fatalf("app params %+v", p)
 	}
 }

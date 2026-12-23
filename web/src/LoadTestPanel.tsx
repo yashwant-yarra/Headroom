@@ -149,6 +149,7 @@ function Result({ report, labelOf, onHighlight, checks, cost, baseline, onPin, o
           'Nothing reached full capacity. '
         )}
         Worst latency {ms(report.peakLatencyMs)} (p99 {ms(report.peakP99Ms)}), worst failure rate {Math.round(report.maxErrorRate * 100)}%.
+        {!!report.atLimit?.length && ` ${report.atLimit.map(labelOf).join(' and ')} reached the limit on requests at once. Look for a slow component downstream.`}
         {report.profile.outage && ` ${labelOf(report.profile.outage.node)} was down from ${report.profile.outage.atS} s for ${report.profile.outage.forS} s.`}
       </p>
       {!!checks?.length && (
