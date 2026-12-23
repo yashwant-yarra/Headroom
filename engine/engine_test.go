@@ -754,3 +754,94 @@ func TestLoadTestReportsServersAtTheirLimit(t *testing.T) {
 		t.Fatalf("no limit was set, got %v", r.AtLimit)
 	}
 }
+
+func TestTrafficShapes(t *testing.T) {
+	day := Profile{Type: "day", StartRPS: 100, PeakRPS: 500, DurationS: 86400}
+	custom := Profile{Type: "custom", DurationS: 120, Points: [][2]float64{{10, 100}, {20, 300}, {60, 0}}}
+	for _, c := range []struct {
+		p       Profile
+		at, rps float64
+	}{
+		{day, 0, 100}, {day, 21600, 300}, {day, 43200, 500}, {day, 86400, 100},
+		{custom, 0, 100}, {custom, 10, 100}, {custom, 15, 200}, {custom, 20, 300}, {custom, 40, 150}, {custom, 60, 0}, {custom, 120, 0},
+	} {
+		if err := c.p.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.p.target(c.at); math.Abs(got-c.rps) > 1e-6 {
+			t.Errorf("%s at %v s: want %v req/s, got %v", c.p.Type, c.at, c.rps, got)
+		}
+	}
+	for name, p := range map[string]Profile{
+		"no points":        {Type: "custom", DurationS: 60},
+		"one point":        {Type: "custom", DurationS: 60, Points: [][2]float64{{0, 1}}},
+		"out of order":     {Type: "custom", DurationS: 60, Points: [][2]float64{{5, 1}, {5, 2}}},
+		"negative traffic": {Type: "custom", DurationS: 60, Points: [][2]float64{{0, 1}, {5, -2}}},
+		"not a number":     {Type: "custom", DurationS: 60, Points: [][2]float64{{0, 1}, {math.NaN(), 2}}},
+		"too many points":  {Type: "custom", DurationS: 60, Points: make([][2]float64, maxPoints+1)},
+		"over a day":       {Type: "soak", DurationS: 86401},
+	} {
+		if p.Validate() == nil {
+			t.Errorf("%s should be rejected", name)
+		}
+	}
+}
+
+// TestLongTestsMatchAnEvenTick checks that skipping quickly through hours of traffic finds the
+// same trouble as simulating every tenth of a second of them.
+func TestLongTestsMatchAnEvenTick(t *testing.T) {
+	scaled := monolith(100, 1)
+	scaled.Nodes[1].MaxReplicas, scaled.Nodes[2].Replicas = 8, 4
+	queued := monolith(100, 4)
+	queued.Nodes = append(queued.Nodes, node("q", Queue, func(n *Node) { n.Capacity = 350 }))
+	queued.Edges = []Edge{{From: "u", To: "app"}, {From: "app", To: "q"}, {From: "q", To: "db"}}
+	full := limited(100, 60, 200)
+	for name, c := range map[string]struct {
+		g    Graph
+		peak float64
+	}{"overloaded at the peak": {monolith(100, 1), 330}, "autoscaled": {scaled, 1500}, "queue that fills and drains": {queued, 500}, "server full of waiting requests": {full, 400}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := Profile{Type: "day", StartRPS: 50, PeakRPS: c.peak, DurationS: 7200, Outages: []Outage{{Node: "db", AtS: 1000, ForS: 120, Slower: 4}}}
+			got, err := Run(c.g, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, _ := New(c.g)
+			var latency, p99, failed, broke, replicas float64
+			for k := 1; k <= 72000; k++ {
+				at := float64(k) * tick
+				s.SetTotalRPS(p.target(at))
+				if s.slower[2] = 1; at > 1000 && at <= 1120 {
+					s.slower[2] = 4
+				}
+				st := s.Step(tick)
+				latency, p99, failed, replicas = max(latency, st.LatencyMs), max(p99, st.P99Ms), max(failed, st.ErrorRate), max(replicas, st.Nodes["app"].Replicas)
+				if broke == 0 && st.ErrorRate > breakingError {
+					broke = at
+				}
+			}
+			near(t, "worst latency", got.PeakLatencyMs, latency, 0.03)
+			near(t, "worst p99", got.PeakP99Ms, p99, 0.03)
+			if math.Abs(got.MaxErrorRate-failed) > 0.01 || math.Abs(got.BreakingAtS-broke) > 30 {
+				t.Errorf("failures peak at %.3f and begin at %.0f s, want %.3f and %.0f s", got.MaxErrorRate, got.BreakingAtS, failed, broke)
+			}
+			if r := got.PeakReplicas["app"]; r != 0 && r != replicas {
+				t.Errorf("scaled to %v replicas, want %v", r, replicas)
+			}
+			if len(got.Series) < 400 || len(got.Series) > 600 {
+				t.Errorf("want about 600 samples, got %d", len(got.Series))
+			}
+		})
+	}
+}
+
+func TestLongTestsShowShortFailures(t *testing.T) {
+	r, err := Run(monolith(100, 1), Profile{Type: "soak", PeakRPS: 100, DurationS: 86400, Outages: []Outage{{Node: "app", AtS: 40000, ForS: 2}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(r.Series, func(s Sample) bool { return s.ErrorRate == 1 }) {
+		t.Fatal("two seconds of a day should still show in the samples")
+	}
+}

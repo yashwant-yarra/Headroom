@@ -14,7 +14,7 @@ Choose **System Design** from the home page to open the simulator. The home page
 - **Queue part of a request type.** Set its queueable share and choose any route overrides in the Traffic tab. The Checkout with queueable orders example sends 75% of orders through a queue and 25% to the workers directly.
 - **Break things on purpose.** Mark a component Degraded or Down and watch load balancers route around it, or set caller timeouts and retries and watch a retry storm build. Turn on autoscaling to see replicas arrive after a delay, add a circuit breaker to stop a retry storm, or let a cold cache warm up and watch the database take the hit. Limit how many requests a server holds at once, then slow its database down and watch the server fill up. Chaos mode takes random components down in the live preview.
 - **Model the network and the data tier.** Put latency on a connection, or on every connection leaving a group box to make it a region. Give a database read replicas and mark which request types write.
-- **Run a load test.** Ramp, spike or hold traffic for up to 10 minutes on the server. Add failures to see how the design copes: a component can go down, slow down or lose part of its capacity, and several can follow or overlap. The report shows where the design tops out, which component maxes out first, when requests start failing, p99 latency, and how far autoscaling went.
+- **Run a load test.** Ramp, spike or hold traffic, follow a whole day from its quietest hour to its busiest, or replay traffic you recorded, pasted or from a CSV file. Tests last up to 24 hours of simulated time and take a second or so. Add failures to see how the design copes: a component can go down, slow down or lose part of its capacity, and several can follow or overlap. The report shows where the design tops out, which component maxes out first, when requests start failing, p99 latency, and how far autoscaling went.
 - **Set targets and compare.** Give the design targets for p99, failures and monthly cost, and each load test shows pass or fail. Pin a result as a baseline, change the design, and run again to see the difference on the same chart.
 - **Take a challenge.** Pick one from the examples menu, such as scaling the monolith to 2,000 req/s under $1,500 a month, and pass its load test. Users have to reach a database, and components keep their standard capacity, latency and hit rate.
 - **Read the cost.** A rough monthly cost, from list prices per replica, sits next to latency (average and p99) and failure rate.
@@ -29,7 +29,7 @@ One simulation engine in Go (`engine/`) runs in two places:
 - **In the browser**, compiled to WebAssembly, for the live preview at 10 ticks per second.
 - **On the server**, natively, for load tests.
 
-The live preview and load tests use the same model. The preview follows your traffic controls, while a load test starts fresh and follows the chosen profile.
+The live preview and load tests use the same model. The preview follows your traffic controls, while a load test starts fresh and follows the chosen profile. Tests over 10 minutes take longer steps while little changes and 0.1 s steps around failures and scaling. Their chart shows the worst moment of each stretch, so a short failure in a long day stays visible.
 
 The model is deliberately simple, so it's easy to reason about:
 - A component's capacity is req/s per replica times its replicas.

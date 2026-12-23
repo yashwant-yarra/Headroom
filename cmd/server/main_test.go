@@ -67,7 +67,7 @@ func TestLoadTestRejectsBadInput(t *testing.T) {
 	if code, out := post(t, ts, "/api/loadtest", cycle, nil); code != 400 || !strings.Contains(out["error"].(string), "cycle") {
 		t.Fatalf("got %d %v", code, out)
 	}
-	if code, _ := post(t, ts, "/api/loadtest", `{"graph":`+graph+`,"profile":{"type":"ramp","peakRps":1,"durationS":9999}}`, nil); code != 400 {
+	if code, _ := post(t, ts, "/api/loadtest", `{"graph":`+graph+`,"profile":{"type":"ramp","peakRps":1,"durationS":99999}}`, nil); code != 400 {
 		t.Fatalf("long duration should be rejected, got %d", code)
 	}
 }

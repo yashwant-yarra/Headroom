@@ -244,6 +244,17 @@ func TestToolsOverMCP(t *testing.T) {
 	if test.Report.MaxErrorRate < 0.99 || len(test.Report.Profile.Outages) != 2 || test.Report.Profile.Outages[0].Slower != 3 {
 		t.Fatalf("test with failures returned %+v", test.Report)
 	}
+	call("run_load_test", map[string]any{"link": monolith, "profile": map[string]any{"type": "day", "outages": []map[string]any{{"node": "app", "atS": 50000, "forS": 60}}}}, &test)
+	if p := test.Report.Profile; p.DurationS != 86400 || p.StartRPS != 200 || p.PeakRPS != 600 || len(test.Report.Series) != 30 {
+		t.Fatalf("a day returned %+v with %d samples", p, len(test.Report.Series))
+	}
+	if !slices.ContainsFunc(test.Report.Series, func(s engine.Sample) bool { return s.ErrorRate > 0.99 }) {
+		t.Fatal("a minute's failure should show in a day's samples")
+	}
+	call("run_load_test", map[string]any{"link": monolith, "profile": map[string]any{"type": "custom", "points": [][2]float64{{0, 50}, {40, 250}, {90, 100}}}}, &test)
+	if p := test.Report.Profile; p.DurationS != 90 || p.StartRPS != 50 || p.PeakRPS != 250 || p.Points != nil {
+		t.Fatalf("custom traffic returned %+v", p)
+	}
 
 	var fix FixOut
 	call("apply_fixes", map[string]any{"link": monolith, "changes": []ai.Change{{Op: "set_param", NodeID: "app", Field: "replicas", Value: 3}}}, &fix)
