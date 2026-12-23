@@ -49,7 +49,7 @@ The model is deliberately simple, so it's easy to reason about:
 - Service times vary: base latency is an average, and 1 request in 100 takes over 4.6 times as long even when nothing is busy. p95 and p99 include this.
 - A server can have a limit on requests at once, like a thread pool. Each request counts until every component it calls has answered, so a slow database can fill up the servers that call it. Timeouts and circuit breakers free them sooner. There is no limit unless you set one.
 - Capacities, latencies and prices are typical figures. For answers about a real system, enter your own measurements.
-- Caches and CDNs answer their hit rate and forward the misses. Queues trade errors for delay.
+- Caches and CDNs answer their hit rate and forward the misses. Request types marked as writes always pass through to what is behind them. Queues trade errors for delay.
 - Synchronous throughput estimates how many requests offered in a tick complete along their required paths. Fan-out estimates assume independent dependency outcomes.
 - Queueable traffic responds when its first queue or pub/sub topic accepts it. A full queue rejects new arrivals while previously accepted work continues to drain. A path without a queue or topic uses the standard response timing.
 - The live preview and load tests use the saved request mix. Request types share each component's capacity and backlog. Load-test reports show peak traffic, response latency, failure rate, and ending throughput for synchronous and queueable traffic.

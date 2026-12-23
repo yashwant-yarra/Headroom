@@ -253,6 +253,15 @@ func (s *Sim) slotLimit(i int) float64 {
 // hitRate is a cache's hit rate scaled by how warm it is.
 func (s *Sim) hitRate(i int) float64 { return s.g.Nodes[i].HitRate * s.warm[i] }
 
+// answers is the share of a lane's requests that node i answers itself. Writes always go through
+// a cache to what is behind it.
+func (s *Sim) answers(i int, lane requestLane) float64 {
+	if lane.write || !caches(s.g.Nodes[i].Kind) {
+		return 0
+	}
+	return s.hitRate(i)
+}
+
 // liveOuts drops edges to downed targets for routing kinds, like a health
 // check would, unless every target is down.
 func (s *Sim) liveOuts(i int, outs []int) []int {
@@ -392,10 +401,7 @@ func (s *Sim) Step(dt float64) State {
 
 		for j, lane := range s.lanes {
 			f := &s.flows[i][j]
-			forward := f.served
-			if caches(n.Kind) {
-				forward *= 1 - s.hitRate(i)
-			}
+			forward := f.served * (1 - s.answers(i, lane))
 			outs := s.liveOuts(i, lane.routes[i])
 			if len(outs) > 0 && splits(n.Kind) {
 				forward /= float64(len(outs))
@@ -601,8 +607,7 @@ func (s *Sim) measurePath(i, j int, own delay) {
 		done /= float64(len(outs))
 		kept /= float64(len(outs))
 	}
-	if caches(n.Kind) {
-		hit := s.hitRate(i)
+	if hit := s.answers(i, lane); hit > 0 {
 		var answers mixture
 		answers.add(hit, delay{})
 		answers.add(1-hit, down)

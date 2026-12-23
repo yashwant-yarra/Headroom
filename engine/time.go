@@ -58,9 +58,7 @@ func (s *Sim) TimeSpent() TimeSpent {
 			if splits(n.Kind) && len(outs) > 0 {
 				each = 1 / float64(len(outs))
 			}
-			if caches(n.Kind) {
-				each = 1 - s.hitRate(i)
-			}
+			each *= 1 - s.answers(i, lane)
 			full := own
 			for _, ei := range outs {
 				full += each * (s.flows[s.edgeTo[ei]][j].path.mean + s.edgeLat[ei])
