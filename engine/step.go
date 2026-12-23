@@ -1,6 +1,9 @@
 package engine
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 type NodeState struct {
 	In        float64 `json:"in"`                // rps arriving
@@ -24,6 +27,8 @@ type RequestMetrics struct {
 	LatencyMs  float64 `json:"latencyMs"`
 	P95Ms      float64 `json:"p95Ms"`
 	P99Ms      float64 `json:"p99Ms"`
+
+	streams []stream // response times behind the three figures above
 }
 
 type RequestStats struct {
@@ -46,15 +51,16 @@ type State struct {
 }
 
 const (
-	maxSlowdown = 20.0 // latency multiplier cap at saturation
-	minIdle     = 1 / maxSlowdown
-	maxLanes    = MaxRequestTypes * 2
+	downSlowdown = 20.0 // latency multiplier while a component is down
+	maxLanes     = MaxRequestTypes * 2
+	z95, z99     = 1.6449, 2.3263 // standard normal quantiles
 )
 
 type requestFlow struct {
 	in, served, servedNow, dropped float64
-	path, completed, undropped     float64
-	base, fail                     float64 // idle latency along the path; share of attempts that failed
+	path                           delay
+	completed, undropped           float64
+	fail                           float64 // share of attempts that failed
 	shed                           float64 // rps refused by an open circuit breaker before serving
 }
 
@@ -79,6 +85,7 @@ type Sim struct {
 	flows     [][maxLanes]requestFlow
 	t         float64
 
+	load              []float64 // steady load that would explain each node's current line of waiting requests
 	degraded          []float64 // share of capacity lost, per node
 	replicas          []float64 // replicas serving now
 	overFor, underFor []float64 // seconds spent above / below the autoscaling target
@@ -100,7 +107,7 @@ func New(g Graph) (*Sim, error) {
 	s := &Sim{g: g, order: order, edgeTo: make([]int, len(g.Edges)),
 		baseRPS: make([]float64, n), rps: make([]float64, n),
 		backlog: make([][maxLanes]float64, n), flows: make([][maxLanes]requestFlow, n),
-		degraded: make([]float64, n), replicas: make([]float64, n), overFor: make([]float64, n),
+		load: make([]float64, n), degraded: make([]float64, n), replicas: make([]float64, n), overFor: make([]float64, n),
 		underFor: make([]float64, n), failPrev: make([]float64, n), attempts: make([]float64, n),
 		breakerLeft: make([]float64, n), warm: make([]float64, n), edgeLat: make([]float64, len(g.Edges))}
 	idx := make(map[string]int, n)
@@ -274,6 +281,7 @@ func (s *Sim) Step(dt float64) State {
 	nodes := s.g.Nodes
 	clear(s.flows)
 	st := State{T: s.t, Nodes: make(map[string]NodeState, len(nodes)), EdgeFlow: make([]float64, len(s.g.Edges))}
+	delays := make([]delay, len(nodes)) // time spent in each node itself
 
 	for _, i := range s.order {
 		n := nodes[i]
@@ -365,19 +373,27 @@ func (s *Sim) Step(dt float64) State {
 			}
 		}
 
-		var util, latency float64
+		var util float64
 		switch {
 		case n.Kind == Client:
 		case mu <= 0: // down: anything arriving waits for good
-			latency = n.LatencyMs * maxSlowdown
+			s.load[i] = 0
+			delays[i] = delay{mean: n.LatencyMs * downSlowdown}
 			if offered > 0 {
 				util = 1
 			}
 		default:
 			util = offered / mu
-			latency = n.LatencyMs/math.Max(1-math.Min(util, 1), minIdle) + backlog/mu*1000
+			each := n.Capacity * (1 - s.degraded[i])
+			replicas := mu / each
+			q := newQueue(each, n.LatencyMs, replicas)
+			s.load[i] = q.settle(s.load[i], util, backlog/replicas, dt)
+			room := max(0, maxBacklog-backlog) / mu * 1000
+			overflow := backlog / mu * 1000
+			delays[i] = delay{n.LatencyMs, n.LatencyMs * n.LatencyMs, 0}.
+				then(q.wait(s.load[i], util, room)).then(delay{mean: overflow, fixed: overflow})
 		}
-		ns := NodeState{In: offered + shed, Out: served, Util: util, Backlog: backlog, Dropped: dropped + shed, LatencyMs: latency,
+		ns := NodeState{In: offered + shed, Out: served, Util: util, Backlog: backlog, Dropped: dropped + shed, LatencyMs: delays[i].mean,
 			Replicas: s.replicas[i], Retried: offered * (1 - 1/s.attempts[i]), BreakerOpen: open, Degraded: s.degraded[i]}
 		if caches(n.Kind) {
 			ns.HitRate = s.hitRate(i)
@@ -394,21 +410,18 @@ func (s *Sim) Step(dt float64) State {
 		n := nodes[i]
 		var failed, tried float64
 		for j := range s.lanes {
-			s.measurePath(i, j, st.Nodes[n.ID].LatencyMs)
+			s.measurePath(i, j, delays[i])
 			f := s.flows[i][j]
 			failed += f.fail * f.in
 			tried += f.in
 			if n.Kind == Client {
-				// shortcut: treats queueing delay as exponential, so the tail is
-				// base + ln(1/(1-q)) * wait. Upgrade to sampled requests if exact tails matter.
-				wait := max(0, f.path-f.base)
 				m := &metrics[j]
 				m.RPS += f.in
 				m.Throughput += f.completed * f.in
 				m.ErrorRate += (1 - f.undropped) * f.in
-				m.LatencyMs += f.path * f.in
-				m.P95Ms += (f.base + math.Log(20)*wait) * f.in
-				m.P99Ms += (f.base + math.Log(100)*wait) * f.in
+				if f.in > 0 {
+					m.streams = append(m.streams, stream{f.in, f.path})
+				}
 			}
 		}
 		if tried > 0 {
@@ -476,26 +489,27 @@ func (s *Sim) serveBroker(i int, dt, offered, queued, capacity, limit float64) (
 	return drained + newServed, oldWaiting + enqueued, dropped
 }
 
-// add and average aggregate metrics while latency and error are still weighted sums.
+// add and average aggregate metrics while errors are still weighted sums.
 func (m RequestMetrics) add(other RequestMetrics) RequestMetrics {
-	return RequestMetrics{RPS: m.RPS + other.RPS, Throughput: m.Throughput + other.Throughput,
-		ErrorRate: m.ErrorRate + other.ErrorRate, LatencyMs: m.LatencyMs + other.LatencyMs,
-		P95Ms: m.P95Ms + other.P95Ms, P99Ms: m.P99Ms + other.P99Ms}
+	m.RPS += other.RPS
+	m.Throughput += other.Throughput
+	m.ErrorRate += other.ErrorRate
+	m.streams = slices.Concat(m.streams, other.streams)
+	return m
 }
 
 func (m RequestMetrics) average() RequestMetrics {
 	if m.RPS > 0 {
 		m.ErrorRate /= m.RPS
-		m.LatencyMs /= m.RPS
-		m.P95Ms /= m.RPS
-		m.P99Ms /= m.RPS
+		m.LatencyMs = meanDelay(m.streams)
+		m.P95Ms, m.P99Ms = quantileDelay(m.streams, 0.05, z95), quantileDelay(m.streams, 0.01, z99)
 	}
 	return m
 }
 
 // measurePath follows the same routes as the forward pass. For a routing
 // component a request takes one edge. For fan-out it needs every dependency.
-func (s *Sim) measurePath(i, j int, latency float64) {
+func (s *Sim) measurePath(i, j int, own delay) {
 	n := s.g.Nodes[i]
 	f := &s.flows[i][j]
 	lane := s.lanes[j]
@@ -504,38 +518,42 @@ func (s *Sim) measurePath(i, j int, latency float64) {
 		if f.in > 0 {
 			accepted = max(0, 1-f.dropped/f.in)
 		}
-		f.path, f.completed, f.undropped = n.LatencyMs, accepted, accepted
-		f.base, f.fail = n.LatencyMs, 1-accepted
+		f.path = delay{mean: n.LatencyMs, variance: n.LatencyMs * n.LatencyMs}
+		f.completed, f.undropped, f.fail = accepted, accepted, 1-accepted
 		return
 	}
 	outs := s.liveOuts(i, lane.routes[i])
 	split := splits(n.Kind)
-	down, downBase, done, kept := 0.0, 0.0, 1.0, 1.0
+	var down delay
+	var routes mixture
+	done, kept := 1.0, 1.0
 	if split && len(outs) > 0 {
 		done, kept = 0, 0
 	}
 	for _, ei := range outs {
 		next := s.flows[s.edgeTo[ei]][j]
-		down += next.path + s.edgeLat[ei]
-		downBase += next.base + s.edgeLat[ei]
+		call := next.path.then(delay{mean: s.edgeLat[ei], fixed: s.edgeLat[ei]})
 		if split {
+			routes.add(1, call)
 			done += next.completed
 			kept += next.undropped
 		} else {
+			down = down.then(call)
 			done *= next.completed
 			kept *= next.undropped
 		}
 	}
 	if split && len(outs) > 0 {
-		down /= float64(len(outs))
-		downBase /= float64(len(outs))
+		down = routes.delay()
 		done /= float64(len(outs))
 		kept /= float64(len(outs))
 	}
 	if caches(n.Kind) {
 		hit := s.hitRate(i)
-		down *= 1 - hit
-		downBase *= 1 - hit
+		var answers mixture
+		answers.add(hit, delay{})
+		answers.add(1-hit, down)
+		down = answers.delay()
 		done = hit + (1-hit)*done
 		kept = hit + (1-hit)*kept
 	}
@@ -546,10 +564,10 @@ func (s *Sim) measurePath(i, j int, latency float64) {
 		done *= servedFraction
 		kept = max(0, 1-f.dropped/f.in-servedFraction*(1-kept))
 	}
-	path := latency + down
-	if n.TimeoutMs > 0 && path > n.TimeoutMs {
-		// shortcut: the share slower than the timeout is approximated as 1 - timeout/mean.
-		late := 1 - n.TimeoutMs/path
+	path := own.then(down)
+	if n.TimeoutMs > 0 {
+		var late float64
+		late, path = path.giveUp(n.TimeoutMs)
 		done *= 1 - late
 		kept *= 1 - late
 	}
@@ -564,7 +582,12 @@ func (s *Sim) measurePath(i, j int, latency float64) {
 		// Callers don't retry while the breaker is open, so refused calls stay failed.
 		recovered := (1 - kept) - math.Pow(1-kept, float64(n.Retries+1))
 		done, kept = min(1, done+recovered), min(1, kept+recovered)
-		path *= s.attempts[i]
+		square, p := 0.0, 1.0
+		for k := range n.Retries + 1 {
+			square += float64(2*k+1) * p
+			p *= s.failPrev[i]
+		}
+		path = path.repeated(s.attempts[i], max(0, square-s.attempts[i]*s.attempts[i]))
 	}
-	f.path, f.completed, f.undropped, f.base = path, done, kept, n.LatencyMs+downBase
+	f.path, f.completed, f.undropped = path, done, kept
 }
