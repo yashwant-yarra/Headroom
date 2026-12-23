@@ -17,7 +17,7 @@ build: web
 
 test: web/node_modules/.package-lock.json
 	go test ./...
-	cd web && npx tsc -b
+	cd web && npx tsc -b && npm test
 
 # Start the API and frontend together.
 dev: web/node_modules/.package-lock.json
