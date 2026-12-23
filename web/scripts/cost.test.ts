@@ -16,11 +16,18 @@ test('every price belongs to a service and says what it is for', () => {
   }
 })
 
+test('every service but sign-in, which is priced per user, has a price', () => {
+  const missing = [...serviceById].filter(([id, s]) => s.kind !== 'group' && s.kind !== 'client' && !Object.hasOwn(prices, id)).map(([id]) => id)
+  assert.deepEqual(missing.sort(), ['aws.cognito', 'azure.entra-id', 'gcp.identity-platform'])
+})
+
 test('list prices come out as published', () => {
   near(listPrice(node({ service: 'aws.ec2' })).month!, 70.08) // $0.096 an hour
   near(listPrice(node({ service: 'aws.lambda' })).million!, 0.617) // $0.20 and 25,000 GB-seconds
   near(listPrice(node({ service: 'gcp.cloud-run' })).month!, 115.6)
   near(listPrice(node({ service: 'gcp.cloud-sql-postgres' })).month!, 101.2)
+  near(listPrice(node({ service: 'azure.sql-database' })).month!, 368.2) // 2 vCores, licence included
+  near(listPrice(node({ service: 'azure.functions' })).million!, 0.6) // $0.20 and 25,000 GB-seconds
   assert.equal(listPrice(node({})).month, 70)
   assert.equal(listPrice(node({ service: 'constructor' })).month, 70)
 })
