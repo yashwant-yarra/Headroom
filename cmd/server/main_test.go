@@ -160,3 +160,15 @@ func TestLoadTestOutage(t *testing.T) {
 		t.Fatalf("unknown outage node should be rejected, got %d", code)
 	}
 }
+
+func TestFitMeasurements(t *testing.T) {
+	ts := testServer(new(string))
+	rows := `[{"rps":50,"latencyMs":41},{"rps":100,"latencyMs":42},{"rps":190,"latencyMs":120,"errorRate":0},{"rps":300,"latencyMs":900,"errorRate":0.33}]`
+	code, out := post(t, ts, "/api/fit", `{"graph":`+graph+`,"node":"app","alone":true,"measurements":`+rows+`}`, nil)
+	if code != 200 || len(out["expected"].([]any)) != 4 || out["capacityHigh"].(float64) < 190 || out["capacityHigh"].(float64) > 215 {
+		t.Fatalf("got %d %v", code, out)
+	}
+	if code, out := post(t, ts, "/api/fit", `{"graph":`+graph+`,"node":"nope","measurements":`+rows+`}`, nil); code != 400 || out["error"] == "" {
+		t.Fatalf("got %d %v", code, out)
+	}
+}

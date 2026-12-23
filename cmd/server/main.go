@@ -56,6 +56,7 @@ type server struct {
 func (s *server) routes(staticDir string) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/loadtest", s.handleLoadTest)
+	mux.HandleFunc("POST /api/fit", s.handleFit)
 	mux.HandleFunc("POST /api/analyze", s.handleAnalyze)
 	mux.HandleFunc("GET /api/account-config", s.handleAccountConfig)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -100,6 +101,29 @@ func (s *server) handleLoadTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rep)
+}
+
+// handleFit works out component settings from the results of a real load test.
+func (s *server) handleFit(w http.ResponseWriter, r *http.Request) {
+	if !s.loadtests.allow(clientIP(r)) {
+		writeErr(w, http.StatusTooManyRequests, "Too many requests at once. Wait a few seconds and try again.")
+		return
+	}
+	var req struct {
+		Graph        engine.Graph         `json:"graph"`
+		Node         string               `json:"node"`
+		Alone        bool                 `json:"alone"` // measured on that component itself, not on the whole design
+		Measurements []engine.Measurement `json:"measurements"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	fit, err := engine.FitTo(req.Graph, req.Node, req.Alone, req.Measurements)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, fit)
 }
 
 func (s *server) handleAnalyze(w http.ResponseWriter, r *http.Request) {
