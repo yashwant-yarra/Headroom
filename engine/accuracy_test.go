@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"container/heap"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -290,4 +291,111 @@ func TestTailCoversRareSlowRequestTypes(t *testing.T) {
 	}
 	// 1 in 20 requests takes 250 ms on average, so 1 in 100 takes over 250*ln(5) = 402 ms.
 	near(t, "p99", steady(t, g, 200).P99Ms, 402, 0.25)
+}
+
+// step is something that happens to a request at a given time.
+type step struct {
+	at   float64
+	what int
+	q    int
+}
+
+const (
+	arrives = iota
+	leavesServer
+	leavesDatabase
+)
+
+type schedule []step
+
+func (s schedule) Len() int           { return len(s) }
+func (s schedule) Less(i, j int) bool { return s[i].at < s[j].at }
+func (s schedule) Swap(i, j int)      { s[i], s[j] = s[j], s[i] }
+func (s *schedule) Push(x any)        { *s = append(*s, x.(step)) }
+func (s *schedule) Pop() any {
+	last := (*s)[len(*s)-1]
+	*s = (*s)[:len(*s)-1]
+	return last
+}
+
+// replayLimit follows every request through one server that holds each until the database has
+// answered. It returns the requests that succeeded after warmup, and how many did per second.
+func replayLimit(rps float64, app, db Node, seconds, warmup float64, r *rand.Rand) (done []request, completed float64) {
+	workers := func(n Node) int { return int(math.Max(1, math.Ceil(n.Capacity*n.LatencyMs/1000-1e-9))) }
+	service := func(n Node) float64 { return r.ExpFloat64() * float64(workers(n)) / n.Capacity }
+	slots, appFree, dbFree := app.MaxConcurrent, workers(app), workers(db)
+	var forSlot, forApp, forDB []int // lines of waiting requests
+	var all []request
+	next := &schedule{{at: r.ExpFloat64() / rps, what: arrives}}
+	for {
+		now := heap.Pop(next).(step)
+		if now.at > seconds {
+			return done, float64(len(done)) / (seconds - warmup)
+		}
+		switch now.what {
+		case arrives:
+			heap.Push(next, step{at: now.at + r.ExpFloat64()/rps, what: arrives})
+			if float64(len(forSlot)) < app.Capacity { // a full buffer refuses the request
+				all = append(all, request{start: now.at})
+				forSlot = append(forSlot, len(all)-1)
+			}
+		case leavesServer:
+			appFree++
+			if float64(len(forDB)) < db.Capacity {
+				forDB = append(forDB, now.q)
+			} else {
+				slots++
+			}
+		case leavesDatabase:
+			dbFree++
+			slots++
+			if q := all[now.q]; now.at > warmup {
+				q.spent = (now.at - q.start) * 1000
+				done = append(done, q)
+			}
+		}
+		for ; slots > 0 && len(forSlot) > 0; slots-- {
+			forApp, forSlot = append(forApp, forSlot[0]), forSlot[1:]
+		}
+		for ; appFree > 0 && len(forApp) > 0; appFree-- {
+			heap.Push(next, step{now.at + service(app), leavesServer, forApp[0]})
+			forApp = forApp[1:]
+		}
+		for ; dbFree > 0 && len(forDB) > 0; dbFree-- {
+			heap.Push(next, step{now.at + service(db), leavesDatabase, forDB[0]})
+			forDB = forDB[1:]
+		}
+	}
+}
+
+func limited(rps float64, limit int, dbMs float64) Graph {
+	g := monolith(rps, 1)
+	g.Nodes[1].Capacity, g.Nodes[1].MaxConcurrent, g.Nodes[2].LatencyMs = 900, limit, dbMs
+	return g
+}
+
+func TestRequestLimitMatchesReplay(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		rps, dbMs float64
+		limit     int
+	}{
+		{"slow database, server full", 200, 5000, 200},
+		{"slow database, nearly full", 200, 1000, 230},
+		{"slow database, room to spare", 200, 500, 200},
+		{"busy database, server full", 800, 16, 50},
+		{"tight limit", 800, 16, 10},
+		{"tight limit, light load", 400, 16, 20},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			g := limited(c.rps, c.limit, c.dbMs)
+			st := steady(t, g, c.rps)
+			done, completed := replayLimit(c.rps, g.Nodes[1], g.Nodes[2], 300, 60, rand.New(rand.NewPCG(1, 2)))
+			mean, _, p99 := measured(done)
+			near(t, "req/s completed", st.Nodes["db"].Out, completed, 0.05)
+			near(t, "mean", st.LatencyMs, mean, 0.2)
+			near(t, "p99", st.P99Ms, p99, 0.25)
+		})
+	}
 }

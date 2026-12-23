@@ -163,6 +163,7 @@ const fieldName: Record<string, string> = {
   timeoutMs: 'timeout (ms)',
   breakerThreshold: 'circuit breaker threshold',
   readReplicas: 'read replicas',
+  maxConcurrent: 'requests at once per replica',
 }
 
 function describe(c: Change, labelOf: (id: string) => string) {

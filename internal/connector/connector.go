@@ -292,6 +292,8 @@ func (d Design) Apply(changes []ai.Change) (Design, int) {
 				p.BreakerThreshold = v
 			case "readReplicas":
 				p.ReadReplicas = int(math.Round(min(v, 101)))
+			case "maxConcurrent":
+				p.MaxConcurrent = int(math.Round(min(v, 1e6+1)))
 			default:
 				skipped++
 				continue
@@ -382,7 +384,7 @@ type TestOut struct {
 
 type FixIn struct {
 	Link    string      `json:"link" jsonschema:"the Headroom share link to change"`
-	Changes []ai.Change `json:"changes" jsonschema:"op set_param: nodeId, field (capacity, replicas, latencyMs, hitRate, maxBacklog, maxReplicas, retries, timeoutMs, breakerThreshold or readReplicas), value. op insert_between: kind (loadbalancer, gateway, ratelimiter, server, cache, cdn, queue, pubsub, database, search or storage), label, from, to of an existing edge. Fill unused fields with empty strings or 0."`
+	Changes []ai.Change `json:"changes" jsonschema:"op set_param: nodeId, field (capacity, replicas, latencyMs, hitRate, maxBacklog, maxReplicas, retries, timeoutMs, breakerThreshold, readReplicas or, on servers, maxConcurrent), value. op insert_between: kind (loadbalancer, gateway, ratelimiter, server, cache, cdn, queue, pubsub, database, search or storage), label, from, to of an existing edge. Fill unused fields with empty strings or 0."`
 	Profile *ProfileIn  `json:"profile,omitempty" jsonschema:"the same traffic you tested before; omit for the default ramp"`
 }
 

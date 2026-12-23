@@ -15,6 +15,9 @@ type NodeState struct {
 	Replicas  float64 `json:"replicas"`          // replicas serving now, after autoscaling
 	Retried   float64 `json:"retried,omitempty"` // extra rps from callers retrying
 
+	InProgress  float64 `json:"inProgress,omitempty"` // server: requests held right now, waiting on dependencies included
+	LimitRPS    float64 `json:"limitRps,omitempty"`   // server: req/s it has room for, when its limit on requests at once matters more than its capacity
+	AtLimit     bool    `json:"atLimit,omitempty"`    // server: holding as many requests as it can
 	BreakerOpen bool    `json:"breakerOpen,omitempty"`
 	HitRate     float64 `json:"hitRate,omitempty"`  // cache and CDN: effective hit rate while warming
 	Degraded    float64 `json:"degraded,omitempty"` // share of capacity lost right now
@@ -62,6 +65,7 @@ type requestFlow struct {
 	completed, undropped           float64
 	fail                           float64 // share of attempts that failed
 	shed                           float64 // rps refused by an open circuit breaker before serving
+	held, heldBelow                float64 // ms a caller waits on this node, refusals included; and the part spent on its dependencies
 }
 
 type requestLane struct {
@@ -94,6 +98,7 @@ type Sim struct {
 	breakerLeft       []float64 // seconds a circuit breaker stays open
 	warm              []float64 // cache warmth, 0..1
 	edgeLat           []float64 // network latency per edge
+	slots             []slots   // requests held at once, for servers
 }
 
 const breakerProbe = 0.1 // share of calls an open breaker still lets through to test recovery
@@ -109,7 +114,8 @@ func New(g Graph) (*Sim, error) {
 		backlog: make([][maxLanes]float64, n), flows: make([][maxLanes]requestFlow, n),
 		load: make([]float64, n), degraded: make([]float64, n), replicas: make([]float64, n), overFor: make([]float64, n),
 		underFor: make([]float64, n), failPrev: make([]float64, n), attempts: make([]float64, n),
-		breakerLeft: make([]float64, n), warm: make([]float64, n), edgeLat: make([]float64, len(g.Edges))}
+		breakerLeft: make([]float64, n), warm: make([]float64, n), edgeLat: make([]float64, len(g.Edges)),
+		slots: make([]slots, n)}
 	idx := make(map[string]int, n)
 	for i, node := range g.Nodes {
 		idx[node.ID] = i
@@ -219,6 +225,15 @@ func (s *Sim) capacity(i int) float64 {
 		return math.Inf(1)
 	}
 	return n.Capacity * s.replicas[i] * (1 - s.degraded[i])
+}
+
+// slotLimit is how many requests a server can hold at once across its replicas, 0 for no limit.
+func (s *Sim) slotLimit(i int) float64 {
+	n := s.g.Nodes[i]
+	if n.Kind != Server {
+		return 0
+	}
+	return float64(n.MaxConcurrent) * s.replicas[i] * (1 - s.degraded[i])
 }
 
 // hitRate is a cache's hit rate scaled by how warm it is.
@@ -334,6 +349,12 @@ func (s *Sim) Step(dt float64) State {
 		if n.Kind == RateLimiter {
 			maxBacklog = 0
 		}
+		held := &s.slots[i]
+		full := mu // req/s with every worker busy
+		if limit := s.slotLimit(i); limit > 0 && mu > 0 {
+			mu = min(mu, held.admit(limit, n.LatencyMs, dt))
+			held.full = mu < full && offered+queued/dt > mu
+		}
 
 		var served, backlog, dropped float64
 		if isBroker(n.Kind) {
@@ -373,11 +394,11 @@ func (s *Sim) Step(dt float64) State {
 			}
 		}
 
-		var util float64
+		var util, limitRPS float64
 		switch {
 		case n.Kind == Client:
 		case mu <= 0: // down: anything arriving waits for good
-			s.load[i] = 0
+			s.load[i], held.count = 0, 0
 			delays[i] = delay{mean: n.LatencyMs * downSlowdown}
 			if offered > 0 {
 				util = 1
@@ -385,8 +406,17 @@ func (s *Sim) Step(dt float64) State {
 		default:
 			util = offered / mu
 			each := n.Capacity * (1 - s.degraded[i])
-			replicas := mu / each
+			replicas := full / each
 			q := newQueue(each, n.LatencyMs, replicas)
+			if n.Kind == Server {
+				held.hold(served, n.LatencyMs, dt)
+			}
+			if limit := s.slotLimit(i); limit > 0 && held.count/limit > offered/full {
+				// Requests line up for a free slot instead of a free worker.
+				util = max(util, held.count/limit)
+				limitRPS = offered / util
+				q = newQueue(limit/held.seconds(n.LatencyMs)/replicas, held.seconds(n.LatencyMs)*1000, replicas)
+			}
 			s.load[i] = q.settle(s.load[i], util, backlog/replicas, dt)
 			room := max(0, maxBacklog-backlog) / mu * 1000
 			overflow := backlog / mu * 1000
@@ -394,7 +424,11 @@ func (s *Sim) Step(dt float64) State {
 				then(q.wait(s.load[i], util, room)).then(delay{mean: overflow, fixed: overflow})
 		}
 		ns := NodeState{In: offered + shed, Out: served, Util: util, Backlog: backlog, Dropped: dropped + shed, LatencyMs: delays[i].mean,
-			Replicas: s.replicas[i], Retried: offered * (1 - 1/s.attempts[i]), BreakerOpen: open, Degraded: s.degraded[i]}
+			Replicas: s.replicas[i], Retried: offered * (1 - 1/s.attempts[i]), BreakerOpen: open, Degraded: s.degraded[i],
+			InProgress: held.count, LimitRPS: limitRPS}
+		if limit := s.slotLimit(i); limit > 0 {
+			ns.AtLimit = held.count >= 0.99*limit
+		}
 		if caches(n.Kind) {
 			ns.HitRate = s.hitRate(i)
 		}
@@ -408,12 +442,13 @@ func (s *Sim) Step(dt float64) State {
 	for k := len(s.order) - 1; k >= 0; k-- {
 		i := s.order[k]
 		n := nodes[i]
-		var failed, tried float64
+		var failed, tried, below float64
 		for j := range s.lanes {
 			s.measurePath(i, j, delays[i])
 			f := s.flows[i][j]
 			failed += f.fail * f.in
 			tried += f.in
+			below += f.heldBelow * f.in
 			if n.Kind == Client {
 				m := &metrics[j]
 				m.RPS += f.in
@@ -426,8 +461,10 @@ func (s *Sim) Step(dt float64) State {
 		}
 		if tried > 0 {
 			s.failPrev[i] = failed / tried
+			s.slots[i].below = below / tried / 1000
 		} else {
 			s.failPrev[i] = 0
+			s.slots[i].below = 0
 		}
 		if n.BreakerThreshold > 0 && s.breakerLeft[i] <= 0 && s.failPrev[i] > n.BreakerThreshold {
 			s.breakerLeft[i] = n.BreakerCooldownS
@@ -520,19 +557,21 @@ func (s *Sim) measurePath(i, j int, own delay) {
 		}
 		f.path = delay{mean: n.LatencyMs, variance: n.LatencyMs * n.LatencyMs}
 		f.completed, f.undropped, f.fail = accepted, accepted, 1-accepted
+		f.held = n.LatencyMs * accepted
 		return
 	}
 	outs := s.liveOuts(i, lane.routes[i])
 	split := splits(n.Kind)
 	var down delay
 	var routes mixture
-	done, kept := 1.0, 1.0
+	done, kept, below := 1.0, 1.0, 0.0
 	if split && len(outs) > 0 {
 		done, kept = 0, 0
 	}
 	for _, ei := range outs {
 		next := s.flows[s.edgeTo[ei]][j]
 		call := next.path.then(delay{mean: s.edgeLat[ei], fixed: s.edgeLat[ei]})
+		below += next.held + s.edgeLat[ei]
 		if split {
 			routes.add(1, call)
 			done += next.completed
@@ -545,6 +584,7 @@ func (s *Sim) measurePath(i, j int, own delay) {
 	}
 	if split && len(outs) > 0 {
 		down = routes.delay()
+		below /= float64(len(outs))
 		done /= float64(len(outs))
 		kept /= float64(len(outs))
 	}
@@ -554,6 +594,7 @@ func (s *Sim) measurePath(i, j int, own delay) {
 		answers.add(hit, delay{})
 		answers.add(1-hit, down)
 		down = answers.delay()
+		below *= 1 - hit
 		done = hit + (1-hit)*done
 		kept = hit + (1-hit)*kept
 	}
@@ -565,11 +606,16 @@ func (s *Sim) measurePath(i, j int, own delay) {
 		kept = max(0, 1-f.dropped/f.in-servedFraction*(1-kept))
 	}
 	path := own.then(down)
+	held := own.mean + below
 	if n.TimeoutMs > 0 {
 		var late float64
 		late, path = path.giveUp(n.TimeoutMs)
+		held = min(held, path.mean)
 		done *= 1 - late
 		kept *= 1 - late
+	}
+	if f.in > 0 { // refused calls come straight back
+		held *= (f.in - f.dropped) / (f.in + f.shed)
 	}
 	f.fail = 1 - kept // per attempt, among calls the breaker let through
 	if f.shed > 0 {
@@ -588,6 +634,8 @@ func (s *Sim) measurePath(i, j int, own delay) {
 			p *= s.failPrev[i]
 		}
 		path = path.repeated(s.attempts[i], max(0, square-s.attempts[i]*s.attempts[i]))
+		held *= s.attempts[i]
 	}
 	f.path, f.completed, f.undropped = path, done, kept
+	f.held, f.heldBelow = held, below
 }

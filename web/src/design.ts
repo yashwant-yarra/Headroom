@@ -83,7 +83,7 @@ const paramTypes: Record<keyof NodeParams, 'string' | 'number'> = {
   kind: 'string', label: 'string', service: 'string', rps: 'number', capacity: 'number', replicas: 'number', latencyMs: 'number',
   hitRate: 'number', maxBacklog: 'number', degraded: 'number', timeoutMs: 'number', retries: 'number', maxReplicas: 'number',
   targetUtil: 'number', scaleDelayS: 'number', breakerThreshold: 'number', breakerCooldownS: 'number', warmupS: 'number',
-  readReplicas: 'number', width: 'number', height: 'number',
+  readReplicas: 'number', maxConcurrent: 'number', width: 'number', height: 'number',
 }
 
 // validParams checks field types only, so nothing on the canvas can crash on them; the engine checks ranges.
@@ -210,7 +210,10 @@ export function reaches(edges: Edge[], from: string, to: string): boolean {
   return false
 }
 
-const limits: Record<string, number> = { capacity: 1e7, replicas: 1000, latencyMs: 1e4, hitRate: 1, maxBacklog: 1e7, maxReplicas: 1000, retries: 10, timeoutMs: 1e5, breakerThreshold: 1, readReplicas: 100 }
+// Settings the engine reads as whole numbers.
+export const wholeNumbers = new Set<string>(['replicas', 'maxReplicas', 'retries', 'readReplicas', 'maxConcurrent'])
+
+const limits: Record<string, number> = { capacity: 1e7, replicas: 1000, latencyMs: 1e4, hitRate: 1, maxBacklog: 1e7, maxReplicas: 1000, retries: 10, timeoutMs: 1e5, breakerThreshold: 1, readReplicas: 100, maxConcurrent: 1e6 }
 
 // applyChanges applies AI-proposed changes, skipping any that don't fit the current graph.
 export function applyChanges(
@@ -228,7 +231,7 @@ export function applyChanges(
         skipped++
         continue
       }
-      const value = c.field === 'replicas' ? Math.max(1, Math.round(c.value)) : c.field === 'maxReplicas' || c.field === 'retries' || c.field === 'readReplicas' ? Math.round(c.value) : c.field === 'hitRate' ? Math.min(1, c.value) : c.value
+      const value = c.field === 'replicas' ? Math.max(1, Math.round(c.value)) : wholeNumbers.has(c.field) ? Math.round(c.value) : c.field === 'hitRate' ? Math.min(1, c.value) : c.value
       if (value > limits[c.field] || (c.field === 'capacity' && value < 1e-6)) {
         skipped++
         continue

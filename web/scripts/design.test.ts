@@ -1,7 +1,7 @@
 // Run: node --test web/scripts/design.test.ts
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { edge, exportJSON, importJSON, pack, toGraph, toNode, unpack } from '../src/design.ts'
+import { applyChanges, edge, exportJSON, importJSON, pack, toGraph, toNode, unpack } from '../src/design.ts'
 
 const catalog = { client: { kind: 'client' }, server: { kind: 'server' } } as any
 const design = {
@@ -53,4 +53,14 @@ test('links with a wrongly typed field are rejected before they reach the canvas
   assert.ok(withField('service', 'aws.ec2'))
   assert.ok(withField('capacity', null)) // how JSON stores NaN: an old autosave must still open
   assert.ok(withField('somethingNewer', { a: 1 })) // unknown fields are ignored
+})
+
+test('a limit on requests at once survives a share link and AI changes round it', () => {
+  const change = (value: number) => applyChanges(design.nodes, design.edges, [{ op: 'set_param', nodeId: 'app', field: 'maxConcurrent', value, kind: '', label: '', from: '', to: '' }], catalog)
+  const { nodes, edges, skipped } = change(199.6)
+  assert.equal(skipped, 0)
+  const back = unpack(pack({ nodes, edges, rps: 150 }), catalog)
+  assert.equal(back?.nodes[1].data.maxConcurrent, 200)
+  assert.equal(toGraph(back!.nodes, back!.edges).nodes[1].maxConcurrent, 200)
+  assert.equal(change(2e6).skipped, 1)
 })

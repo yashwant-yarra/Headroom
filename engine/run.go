@@ -68,6 +68,7 @@ type Report struct {
 	PeakLatencyMs   float64            `json:"peakLatencyMs"`
 	PeakP99Ms       float64            `json:"peakP99Ms"`
 	PeakReplicas    map[string]float64 `json:"peakReplicas,omitempty"` // autoscaled components only
+	AtLimit         []string           `json:"atLimit,omitempty"`      // servers that held as many requests at once as they can
 	FinalLatencyMs  float64            `json:"finalLatencyMs"`
 	FinalThroughput float64            `json:"finalThroughput"`
 	RequestTypes    []RequestReport    `json:"requestTypes,omitempty"`
@@ -169,6 +170,9 @@ func Run(g Graph, p Profile) (Report, error) {
 					r.PeakReplicas = map[string]float64{}
 				}
 				r.PeakReplicas[n.ID] = math.Max(r.PeakReplicas[n.ID], st.Nodes[n.ID].Replicas)
+			}
+			if st.Nodes[n.ID].AtLimit && !slices.Contains(r.AtLimit, n.ID) {
+				r.AtLimit = append(r.AtLimit, n.ID)
 			}
 			if r.FirstSaturated == "" && n.Kind != Client && u >= 1 {
 				r.FirstSaturated, r.SaturatedAtRPS = n.ID, st.ClientRPS
