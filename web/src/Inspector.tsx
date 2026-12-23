@@ -21,7 +21,11 @@ const fields: Record<string, Field[]> = {
     { key: 'hitRate', label: 'Hit rate', hint: 'share of requests answered without the database', min: 0, max: 1, step: 0.05, pct: true },
     { key: 'warmupS', label: 'Warm-up time', hint: 'seconds an empty cache takes to reach its hit rate; restarts empty it', min: 0, max: 3600, step: 5, placeholder: 'always warm' },
   ],
-  database: [{ key: 'readReplicas', label: 'Read replicas', hint: 'extra copies that serve reads only; writes still go to the primary', min: 0, max: 100, step: 1, placeholder: '0' }],
+  database: [
+    { key: 'readReplicas', label: 'Read replicas', hint: 'extra copies that serve reads only; writes still go to the primary', min: 0, max: 100, step: 1, placeholder: '0' },
+    { key: 'shards', label: 'Shards', hint: 'parts the data is split into, each with its own replicas and read replicas', min: 0, max: 1000, step: 1, placeholder: '1' },
+    { key: 'hotShare', label: 'Requests on the busiest shard', hint: 'percent of requests; raise it when one customer or key gets most of the traffic', min: 0, max: 1, step: 0.05, pct: true, placeholder: 'even split' },
+  ],
   pubsub: [{ key: 'maxBacklog', label: 'Buffer size', hint: 'messages held before new ones are rejected', min: 0, max: 1e7, step: 100 }],
   cdn: [
     { key: 'hitRate', label: 'Hit rate', hint: 'share of requests answered at the edge, without your servers', min: 0, max: 1, step: 0.05, pct: true },
@@ -154,6 +158,7 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
           <dt>Served</dt><dd>{fmt(live.out)} req/s</dd>
           <dt>Waiting</dt><dd>{fmt(live.backlog)}</dd>
           {live.inProgress !== undefined && <><dt>In progress</dt><dd>{fmt(live.inProgress)}{!!d.maxConcurrent && ` of ${fmt(d.maxConcurrent * live.replicas * (1 - (live.degraded ?? 0)))}`}</dd></>}
+          {live.othersUtil !== undefined && <><dt>Busiest shard</dt><dd>{Math.round(live.util * 100)}%</dd><dt>Other shards</dt><dd>{Math.round(live.othersUtil * 100)}% each</dd></>}
           <dt>Latency here</dt><dd>{Math.round(live.latencyMs)} ms</dd>
           {spent && <><dt>Part of a response</dt><dd>{ms(spent.ms)} · {shareText(spent.share)}</dd></>}
           <dt>Replicas now</dt><dd>{live.replicas}</dd>

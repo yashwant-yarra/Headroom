@@ -335,6 +335,7 @@ func TestEdgeLatencyAndTargetsSurviveConnectorEdits(t *testing.T) {
 	}
 	d.latencies = []edgeLatency{{From: "app", To: "db", Ms: 80}}
 	d.slo = json.RawMessage(`{"p99Ms":300}`)
+	d.Nodes[2].Params.HotShare = 0.4
 	if g := d.Graph(); g.Edges[1].LatencyMs != 80 {
 		t.Fatalf("graph edges %+v", g.Edges)
 	}
@@ -344,8 +345,10 @@ func TestEdgeLatencyAndTargetsSurviveConnectorEdits(t *testing.T) {
 		{Op: "set_param", NodeID: "db", Field: "breakerThreshold", Value: 0.3},
 		{Op: "set_param", NodeID: "app", Field: "maxConcurrent", Value: 199.6},
 		{Op: "set_param", NodeID: "app", Field: "maxConcurrent", Value: 2e6}, // over the maximum
+		{Op: "set_param", NodeID: "db", Field: "shards", Value: 3.6},
+		{Op: "set_param", NodeID: "db", Field: "shards", Value: 5000}, // over the maximum
 	})
-	if skipped != 1 {
+	if skipped != 2 {
 		t.Fatalf("skipped %d", skipped)
 	}
 	link, err := fixed.Encode()
@@ -360,7 +363,7 @@ func TestEdgeLatencyAndTargetsSurviveConnectorEdits(t *testing.T) {
 	if !slices.Equal(reopened.latencies, want) || string(reopened.slo) != `{"p99Ms":300}` {
 		t.Fatalf("latencies %v, slo %s", reopened.latencies, reopened.slo)
 	}
-	if p := reopened.Nodes[2].Params; p.ReadReplicas != 2 || p.BreakerThreshold != 0.3 {
+	if p := reopened.Nodes[2].Params; p.ReadReplicas != 2 || p.BreakerThreshold != 0.3 || p.Shards != 4 || p.HotShare != 0.4 {
 		t.Fatalf("db params %+v", p)
 	}
 	if p := reopened.Nodes[1].Params; p.MaxConcurrent != 200 {

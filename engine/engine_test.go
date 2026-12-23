@@ -859,6 +859,11 @@ func TestTimeSpentAddsUp(t *testing.T) {
 	queued.Edges = []Edge{{From: "u", To: "app"}, {From: "app", To: "q"}, {From: "q", To: "db"}}
 	queued.RequestTypes = []RequestType{{ID: "read", Weight: 1}, {ID: "email", Weight: 1, QueueableShare: 0.5}}
 	designs["queued work"] = queued
+	hot := monolith(100, 20)
+	hot.Nodes[2].Shards, hot.Nodes[2].HotShare, hot.Nodes[2].Retries, hot.Nodes[2].TimeoutMs = 4, 0.6, 2, 500
+	hot.Nodes = append(hot.Nodes, node("log", Storage, nil))
+	hot.Edges = append(hot.Edges, Edge{From: "db", To: "log", LatencyMs: 5})
+	designs["hot shard"] = hot
 	for name, g := range designs {
 		full := fullLoad(t, g)
 		if math.IsInf(full, 1) || full < 1 {
@@ -920,5 +925,44 @@ func TestWritesPassThroughCaches(t *testing.T) {
 	}
 	if read, write := st.Requests["read"].LatencyMs, st.Requests["write"].LatencyMs; write < 2*read {
 		t.Errorf("writes wait for the database every time: %v ms against %v ms for reads", write, read)
+	}
+}
+
+func TestHotShard(t *testing.T) {
+	split := func(shards int, hot float64) Graph { // shards of 500 req/s
+		g := monolith(100, 20)
+		g.Nodes[2].Shards, g.Nodes[2].HotShare = shards, hot
+		return g
+	}
+	if st := steady(t, split(4, 0), 1500); st.ErrorRate > 1e-9 || math.Abs(st.Nodes["db"].Util-0.75) > 1e-9 || st.Nodes["db"].LimitRPS != 2000 {
+		t.Errorf("four even shards take 2,000 req/s, got %+v", st.Nodes["db"])
+	}
+	st := steady(t, split(4, 0.5), 1500) // 750 req/s for one shard, 250 for each other
+	if db := st.Nodes["db"]; math.Abs(db.Util-1.5) > 1e-9 || math.Abs(db.OthersUtil-0.5) > 1e-9 || math.Abs(db.LimitRPS-1000) > 1e-6 {
+		t.Errorf("want the busiest shard at 150%%, the others at 50%% and room for 1,000 req/s, got %+v", db)
+	}
+	if want := 250.0 / 1500; math.Abs(st.ErrorRate-want) > 1e-3 {
+		t.Errorf("only what the busiest shard can't take fails: want %.3f, got %.3f", want, st.ErrorRate)
+	}
+	// Retries go back to the shard that failed.
+	g := split(4, 0.5)
+	g.Nodes[2].Retries = 3
+	if db := steady(t, g, 1500).Nodes["db"]; db.Util < 1.8 || math.Abs(db.OthersUtil-0.5) > 1e-6 {
+		t.Errorf("retries should load the busiest shard only, got %+v", db)
+	}
+	// Replicas and read replicas are per shard.
+	g = split(4, 0)
+	g.Nodes[2].Replicas, g.Nodes[2].ReadReplicas = 2, 1
+	if db := steady(t, g, 5900).Nodes["db"]; math.Abs(db.LimitRPS-6000) > 1 {
+		t.Errorf("4 shards of 2 + 1 replicas take 6,000 reads a second, got %v", db.LimitRPS)
+	}
+	// Below an even split there is no busiest shard, and only databases have shards.
+	if got, want := steady(t, split(4, 0.1), 1500), steady(t, split(4, 0), 1500); got.LatencyMs != want.LatencyMs {
+		t.Errorf("a share below 1/shards is an even split")
+	}
+	g = monolith(100, 1)
+	g.Nodes[1].Shards = 10
+	if st := steady(t, g, 200); math.Abs(st.Nodes["app"].Util-200.0/300) > 1e-9 {
+		t.Errorf("servers have no shards, got %+v", st.Nodes["app"])
 	}
 }

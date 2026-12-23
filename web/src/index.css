@@ -386,7 +386,8 @@ a.btn { color: inherit; text-decoration: none; }
 .sys__replicas--down { color: var(--over); font-weight: 600; }
 .sys--down { opacity: 0.55; border-style: dashed; }
 .sys__tag { margin-left: auto; flex: none; font-size: 0.62rem; font-weight: 650; color: var(--line-dim); border: 1px solid var(--grid-major); border-radius: 2px; padding: 0 0.25rem; }
-.sys__tag + .sys__replicas { margin-left: 0.3rem; }
+.sys__tag + .sys__replicas, .sys__replicas + .sys__replicas { margin-left: 0.3rem; }
+.sys__replicas { white-space: nowrap; }
 
 /* Group boxes: a dashed boundary with its name sitting on the line, like a drawing callout */
 .grp { width: 100%; height: 100%; border: 1.5px dashed var(--line-dim); border-radius: 6px; background: color-mix(in srgb, var(--line) 3%, transparent); }

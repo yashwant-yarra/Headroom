@@ -8,7 +8,7 @@ const capacityIsASetting = new Set(['ratelimiter', 'queue'])
 
 // challengeIssue says why a design can't pass a challenge yet, or returns null if it can. Users have to
 // reach a database, and components keep their standard figures: those cost nothing here, so raising one
-// would beat any target. start is the design the challenge opens with.
+// would beat any target. A busy shard keeps its share of requests for the same reason. start is the design the challenge opens with.
 export function challengeIssue({ nodes, edges }: Pick<Design, 'nodes' | 'edges'>, start: Design, catalog: Catalog): string | null {
   const users = nodes.filter((n) => n.data.kind === 'client')
   const databases = nodes.filter((n) => n.data.kind === 'database')
@@ -16,6 +16,7 @@ export function challengeIssue({ nodes, edges }: Pick<Design, 'nodes' | 'edges'>
   for (const u of users) {
     if (!databases.some((db) => reaches(edges, u.id, db.id))) return `Connect ${u.data.label || 'Users'} through to a database.`
   }
+  const hottest = Math.max(0, ...start.nodes.map((n) => n.data.kind === 'database' ? n.data.hotShare ?? 0 : 0))
   for (const { id, data } of nodes) {
     if (data.kind === 'client' || data.kind === 'group') continue
     const service = data.service ? serviceById.get(data.service) : undefined
@@ -30,6 +31,9 @@ export function challengeIssue({ nodes, edges }: Pick<Design, 'nodes' | 'edges'>
     const hitRate = best('hitRate')
     if ((data.hitRate ?? 0) > hitRate) return `Set ${name} back to a hit rate of ${Math.round(hitRate * 100)}%.`
     const latency = Math.min(...standards.map((p) => p.latencyMs ?? Infinity))
+    if (data.kind === 'database' && (data.shards ?? 1) > 1 && (data.hotShare ?? 0) < hottest) {
+      return `Set ${name} back to ${Math.round(hottest * 100)}% of requests on the busiest shard. More shards don't spread one busy customer.`
+    }
     if ((data.latencyMs ?? 0) < latency) return `Set ${name} back to ${latency} ms base latency.`
   }
   return null

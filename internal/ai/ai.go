@@ -72,6 +72,7 @@ const Rules = `How the simulator works (reason with these rules, not general int
 - warmupS on a cache or CDN means it starts empty and reaches its hitRate over that many seconds; a restart or outage empties it again, so the database takes the full load meanwhile.
 - An edge's latencyMs is network time on that connection (for example between regions); it adds to every request that crosses it.
 - readReplicas on a database adds read-only capacity (capacity x readReplicas). Request types with writes true can't use it; with no request types all traffic counts as reads.
+- shards on a database splits its data. Replicas and read replicas are per shard, so capacity and cost both multiply by shards, and writes scale too. hotShare is the share of requests that go to the busiest shard, when that is more than an even split. utilization is then the busiest shard's and othersUtil the others': adding shards doesn't relieve a busiest shard whose hotShare stays the same, so give every shard more replicas, or put a cache in front. Spreading the hot data (a lower hotShare) needs a different way to split it, which only the person can decide.
 - Request types with writes true are never answered by a cache or cdn: they always go through to what is behind it.
 - maxConcurrent on a server is how many requests one replica holds at once, like a thread or connection pool; 0 means no limit. A request keeps its place until every dependency has answered, so a server passes at most maxConcurrent x replicas / (seconds per request, dependencies included) req/s, however low its own load. When it is full (atLimit in results), more requests wait and then fail. A slow dependency is then the real cause: shorten its timeoutMs, give it a circuit breaker, speed it up, or raise the limit or replicas.
 - Without maxConcurrent a slow dependency only adds latency to its callers. Real servers often do have such a limit, so mention that risk where a dependency is slow.
@@ -88,7 +89,7 @@ You get the graph, the traffic they ran, and simulation results. Explain what br
 
 Write for a curious engineer, in plain sentences, no headings or markdown. The summary is 2-4 sentences: name the bottleneck, say at what traffic it saturates and why, and what the visitor would see.
 Return 1-3 fixes, most effective first. Each fix's changes must be concrete and valid for this graph:
-- set_param: nodeId of an existing node, field one of capacity, replicas, latencyMs, hitRate, maxBacklog, maxReplicas, retries, timeoutMs, breakerThreshold, readReplicas, maxConcurrent (servers only), and the new value. Use replicas for horizontal scaling, or maxReplicas for autoscaling.
+- set_param: nodeId of an existing node, field one of capacity, replicas, latencyMs, hitRate, maxBacklog, maxReplicas, retries, timeoutMs, breakerThreshold, readReplicas, shards (databases only), maxConcurrent (servers only), and the new value. Use replicas for horizontal scaling, or maxReplicas for autoscaling.
 - insert_between: put a new node of kind (loadbalancer, gateway, ratelimiter, server, cache, cdn, queue, pubsub, database, search, storage) with a short label on the existing edge from -> to.
 Size each fix with the rules above so the bottleneck stays under 85% utilization at the peak traffic tested, and check it does not just move the bottleneck to the next node; if it does, include that change too.
 Fill unused fields with "" or 0. bottleneckNodeId is "" only if nothing is under strain.`
@@ -118,7 +119,7 @@ var schema = map[string]any{
 							"properties": map[string]any{
 								"op":     map[string]any{"type": "string", "enum": []string{"set_param", "insert_between"}},
 								"nodeId": map[string]any{"type": "string"},
-								"field":  map[string]any{"type": "string", "enum": []string{"capacity", "replicas", "latencyMs", "hitRate", "maxBacklog", "maxReplicas", "retries", "timeoutMs", "breakerThreshold", "readReplicas", "maxConcurrent", ""}},
+								"field":  map[string]any{"type": "string", "enum": []string{"capacity", "replicas", "latencyMs", "hitRate", "maxBacklog", "maxReplicas", "retries", "timeoutMs", "breakerThreshold", "readReplicas", "shards", "maxConcurrent", ""}},
 								"value":  map[string]any{"type": "number"},
 								"kind":   map[string]any{"type": "string", "enum": []string{"loadbalancer", "gateway", "ratelimiter", "server", "cache", "cdn", "queue", "pubsub", "database", "search", "storage", ""}},
 								"label":  map[string]any{"type": "string"},

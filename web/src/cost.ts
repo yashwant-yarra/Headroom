@@ -6,11 +6,13 @@ const perReplica: Record<EngineKind, number> = {
   gateway: 30, ratelimiter: 15, search: 150, storage: 25, external: 100, pubsub: 15,
 }
 
-// monthlyCost uses replicasOf(id) where autoscaling changed a count, and prices read replicas like the database.
+// monthlyCost uses replicasOf(id) where autoscaling changed a count, and prices read replicas like the
+// database. Every shard has its own replicas.
 export function monthlyCost(nodes: GraphNode[], replicasOf: (id: string) => number | undefined = () => undefined): number {
   return nodes.reduce((sum, n) => {
     if (n.kind === 'group') return sum
     const replicas = (replicasOf(n.id) ?? Math.max(n.replicas ?? 1, 1)) + (n.readReplicas ?? 0)
-    return sum + perReplica[n.kind] * replicas
+    const shards = n.kind === 'database' ? Math.max(n.shards ?? 1, 1) : 1
+    return sum + perReplica[n.kind] * replicas * shards
   }, 0)
 }
