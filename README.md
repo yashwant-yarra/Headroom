@@ -23,7 +23,7 @@ Choose **System Design** from the home page to open the simulator. The home page
 - **Read the cost.** An estimated monthly cost sits next to latency (average and p99) and failure rate.
 - **Ask Claude or ChatGPT on your own plan.** Add Headroom as a connector once, then press Ask Claude or Ask ChatGPT. The assistant load-tests your design, tries a fix, and sends back a link that opens the fixed design.
 - **Or ask here with your own Anthropic API key.** Claude reads the design and the load-test report, names the bottleneck, and proposes concrete changes. Apply one and the test re-runs so you can see if it worked.
-- **Share it.** A design fits in a link, or export it as a JSON file and import it later. Your work also autosaves in the browser. Opening someone's link leaves that work alone: edits to a shared design are kept in the link itself, and **Open my draft** returns to yours. Undo with Ctrl+Z, redo with Ctrl+Shift+Z or Ctrl+Y, and duplicate the selected component with Ctrl+D.
+- **Share it.** A design fits in a link. **Export** saves it as a report to read or print, with a picture, the latest load test, targets, settings and costs, as an image, or as a JSON file to import later. Your work also autosaves in the browser. Opening someone's link leaves that work alone: edits to a shared design are kept in the link itself, and **Open my draft** returns to yours. Undo with Ctrl+Z, redo with Ctrl+Shift+Z or Ctrl+Y, and duplicate the selected component with Ctrl+D.
 
 ## How it works
 

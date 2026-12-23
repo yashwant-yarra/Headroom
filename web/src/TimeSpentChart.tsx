@@ -1,5 +1,5 @@
 import type { TimeSpent } from './sim'
-import { ms } from './SysNode'
+import { ms } from './format'
 import { shareText, timeRows } from './timeSpent'
 
 // TimeSpentChart splits the average response time by component, and each part into working and waiting.

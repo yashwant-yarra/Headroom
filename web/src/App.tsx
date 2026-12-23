@@ -20,7 +20,9 @@ import { monthlyCost, testedUsage } from './cost'
 import { useSnapshotHistory } from './history'
 import { challenges, isChallengeRun, markPassed, passedChallenges, type Challenge } from './challenges'
 import { challengeIssue } from './challengeRules'
+import { canvasImage, download, downloadText } from './canvasImage'
 import { ChallengeMaker } from './ChallengeMaker'
+import { designReport } from './designReport'
 import { CheapestPanel } from './CheapestPanel'
 import type { Layout } from './cheapest'
 import { FitPanel } from './FitPanel'
@@ -179,7 +181,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
   const [report, setReport] = useState<{ r: Report; key: string; cost: number } | null>(null)
   const [testing, setTesting] = useState(false)
   const [testError, setTestError] = useState<string | null>(null)
-  const { screenToFlowPosition, fitView } = useReactFlow()
+  const { screenToFlowPosition, fitView, getNodesBounds } = useReactFlow()
   const counter = useRef(0)
   const testRequest = useRef(0)
   const ownLink = useRef(openedHash) // this page's link, as last read or saved
@@ -364,13 +366,36 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
     flash('Canvas cleared. Press Undo to bring it back.')
   }
 
-  const exportFile = () => {
-    const url = URL.createObjectURL(new Blob([exportJSON(design)], { type: 'application/json' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'headroom-design.json'
-    a.click()
-    URL.revokeObjectURL(url)
+  // picture draws the canvas in the light theme, for paper and documents. The preview holds still meanwhile.
+  const picture = async () => {
+    const viewport = document.querySelector<HTMLElement>('.canvas .react-flow__viewport')
+    if (!viewport) throw new Error('no canvas')
+    const root = document.documentElement
+    const shown = root.dataset.theme
+    setRunning(false)
+    root.dataset.theme = 'light'
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 200)) // until colors have changed over
+      return await canvasImage(viewport, getNodesBounds(nodes.map((n) => n.id)))
+    } finally {
+      root.dataset.theme = shown
+      setRunning(running)
+    }
+  }
+
+  const exportAs = async (kind: string) => {
+    const title = savedName ?? challenge?.name ?? example?.name ?? 'System design'
+    if (kind === 'file') return downloadText(exportJSON(design), 'application/json', title, 'json')
+    const image = await picture().catch(() => undefined)
+    if (kind === 'image') return image ? download(image, title, 'png') : flash('Could not create the image.')
+    const report = currentReport ?? undefined
+    const html = designReport({
+      title, image, design, catalog, test: report, checks: report && checks, link: shareLink(),
+      date: new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
+      usageOf: report ? testedUsage(report) : (id) => { const n = live?.nodes[id]; return n && { rps: n.in, replicas: n.replicas } },
+    })
+    downloadText(html, 'text/html', title, 'html')
+    flash(report ? 'Report saved. Open it in a browser to read or print it.' : 'Report saved without results. Run a load test first to include them.')
   }
 
   const importFile = async (file: File | undefined) => {
@@ -566,7 +591,15 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
           <button type="button" className="btn" title="Undo (Ctrl+Z)" onClick={undo} disabled={!canUndo}>Undo</button>
           <button type="button" className="btn" title="Redo (Ctrl+Shift+Z)" onClick={redo} disabled={!canRedo}>Redo</button>
           <button type="button" className="btn" onClick={clearCanvas} disabled={nodes.length === 0}>Clear all</button>
-          <button type="button" className="btn" onClick={exportFile} disabled={nodes.length === 0}>Export</button>
+          <label className="scenario">
+            <span className="visually-hidden">Export</span>
+            <select value="" disabled={nodes.length === 0} onChange={(e) => void exportAs(e.target.value)}>
+              <option value="" disabled>Export…</option>
+              <option value="report">Report to read or print</option>
+              <option value="image">Image (PNG)</option>
+              <option value="file">Design file (JSON)</option>
+            </select>
+          </label>
           <label className="btn">
             Import
             <input type="file" accept=".json,application/json" className="visually-hidden" onChange={(e) => {

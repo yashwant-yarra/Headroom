@@ -1,6 +1,6 @@
 import type { Slo } from './design'
 import type { Report } from './sim'
-import { ms } from './SysNode'
+import { ms } from './format.ts'
 
 export type { Slo }
 export type SloCheck = { label: string; target: string; actual: string; pass: boolean }
