@@ -91,6 +91,7 @@ type Sim struct {
 
 	load              []float64 // steady load that would explain each node's current line of waiting requests
 	degraded          []float64 // share of capacity lost, per node
+	slower            []float64 // times longer each request takes than usual
 	replicas          []float64 // replicas serving now
 	overFor, underFor []float64 // seconds spent above / below the autoscaling target
 	failPrev          []float64 // share of attempts that failed last tick; drives retries
@@ -112,14 +113,14 @@ func New(g Graph) (*Sim, error) {
 	s := &Sim{g: g, order: order, edgeTo: make([]int, len(g.Edges)),
 		baseRPS: make([]float64, n), rps: make([]float64, n),
 		backlog: make([][maxLanes]float64, n), flows: make([][maxLanes]requestFlow, n),
-		load: make([]float64, n), degraded: make([]float64, n), replicas: make([]float64, n), overFor: make([]float64, n),
+		load: make([]float64, n), degraded: make([]float64, n), slower: make([]float64, n), replicas: make([]float64, n), overFor: make([]float64, n),
 		underFor: make([]float64, n), failPrev: make([]float64, n), attempts: make([]float64, n),
 		breakerLeft: make([]float64, n), warm: make([]float64, n), edgeLat: make([]float64, len(g.Edges)),
 		slots: make([]slots, n)}
 	idx := make(map[string]int, n)
 	for i, node := range g.Nodes {
 		idx[node.ID] = i
-		s.degraded[i], s.replicas[i] = node.Degraded, float64(baseReplicas(node))
+		s.degraded[i], s.slower[i], s.replicas[i] = node.Degraded, 1, float64(baseReplicas(node))
 		if node.WarmupS <= 0 {
 			s.warm[i] = 1
 		}
@@ -224,8 +225,12 @@ func (s *Sim) capacity(i int) float64 {
 	if n.Kind == Client {
 		return math.Inf(1)
 	}
-	return n.Capacity * s.replicas[i] * (1 - s.degraded[i])
+	return n.Capacity * s.replicas[i] * (1 - s.degraded[i]) / s.slower[i]
 }
+
+// latency is how long node i works on a request. A slowed component has as many workers as
+// before, and each is busy for longer.
+func (s *Sim) latency(i int) float64 { return s.g.Nodes[i].LatencyMs * s.slower[i] }
 
 // slotLimit is how many requests a server can hold at once across its replicas, 0 for no limit.
 func (s *Sim) slotLimit(i int) float64 {
@@ -299,7 +304,7 @@ func (s *Sim) Step(dt float64) State {
 	delays := make([]delay, len(nodes)) // time spent in each node itself
 
 	for _, i := range s.order {
-		n := nodes[i]
+		n, latency := nodes[i], s.latency(i)
 		open := s.breakerLeft[i] > 0
 		if open {
 			s.breakerLeft[i] -= dt
@@ -340,7 +345,7 @@ func (s *Sim) Step(dt float64) State {
 		if n.Kind == Database && n.ReadReplicas > 0 {
 			// shortcut: read replicas add capacity for reads only, overflow reads use the
 			// primary, and there is no replication lag. Model separate pools if lag matters.
-			mu += min(reads, n.Capacity*float64(n.ReadReplicas)*(1-s.degraded[i]))
+			mu += min(reads, n.Capacity*float64(n.ReadReplicas)*(1-s.degraded[i])/s.slower[i])
 		}
 		maxBacklog := n.MaxBacklog
 		if maxBacklog <= 0 {
@@ -352,7 +357,7 @@ func (s *Sim) Step(dt float64) State {
 		held := &s.slots[i]
 		full := mu // req/s with every worker busy
 		if limit := s.slotLimit(i); limit > 0 && mu > 0 {
-			mu = min(mu, held.admit(limit, n.LatencyMs, dt))
+			mu = min(mu, held.admit(limit, latency, dt))
 			held.full = mu < full && offered+queued/dt > mu
 		}
 
@@ -405,22 +410,22 @@ func (s *Sim) Step(dt float64) State {
 			}
 		default:
 			util = offered / mu
-			each := n.Capacity * (1 - s.degraded[i])
+			each := n.Capacity * (1 - s.degraded[i]) / s.slower[i]
 			replicas := full / each
-			q := newQueue(each, n.LatencyMs, replicas)
+			q := newQueue(each, latency, replicas)
 			if n.Kind == Server {
-				held.hold(served, n.LatencyMs, dt)
+				held.hold(served, latency, dt)
 			}
 			if limit := s.slotLimit(i); limit > 0 && held.count/limit > offered/full {
 				// Requests line up for a free slot instead of a free worker.
 				util = max(util, held.count/limit)
 				limitRPS = offered / util
-				q = newQueue(limit/held.seconds(n.LatencyMs)/replicas, held.seconds(n.LatencyMs)*1000, replicas)
+				q = newQueue(limit/held.seconds(latency)/replicas, held.seconds(latency)*1000, replicas)
 			}
 			s.load[i] = q.settle(s.load[i], util, backlog/replicas, dt)
 			room := max(0, maxBacklog-backlog) / mu * 1000
 			overflow := backlog / mu * 1000
-			delays[i] = delay{n.LatencyMs, n.LatencyMs * n.LatencyMs, 0}.
+			delays[i] = delay{latency, latency * latency, 0}.
 				then(q.wait(s.load[i], util, room)).then(delay{mean: overflow, fixed: overflow})
 		}
 		ns := NodeState{In: offered + shed, Out: served, Util: util, Backlog: backlog, Dropped: dropped + shed, LatencyMs: delays[i].mean,
@@ -555,9 +560,10 @@ func (s *Sim) measurePath(i, j int, own delay) {
 		if f.in > 0 {
 			accepted = max(0, 1-f.dropped/f.in)
 		}
-		f.path = delay{mean: n.LatencyMs, variance: n.LatencyMs * n.LatencyMs}
+		latency := s.latency(i)
+		f.path = delay{mean: latency, variance: latency * latency}
 		f.completed, f.undropped, f.fail = accepted, accepted, 1-accepted
-		f.held = n.LatencyMs * accepted
+		f.held = latency * accepted
 		return
 	}
 	outs := s.liveOuts(i, lane.routes[i])

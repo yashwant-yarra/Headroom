@@ -14,7 +14,7 @@ Choose **System Design** from the home page to open the simulator. The home page
 - **Queue part of a request type.** Set its queueable share and choose any route overrides in the Traffic tab. The Checkout with queueable orders example sends 75% of orders through a queue and 25% to the workers directly.
 - **Break things on purpose.** Mark a component Degraded or Down and watch load balancers route around it, or set caller timeouts and retries and watch a retry storm build. Turn on autoscaling to see replicas arrive after a delay, add a circuit breaker to stop a retry storm, or let a cold cache warm up and watch the database take the hit. Limit how many requests a server holds at once, then slow its database down and watch the server fill up. Chaos mode takes random components down in the live preview.
 - **Model the network and the data tier.** Put latency on a connection, or on every connection leaving a group box to make it a region. Give a database read replicas and mark which request types write.
-- **Run a load test.** Ramp, spike or hold traffic for up to 10 minutes on the server, optionally taking one component down partway through. The report shows where the design tops out, which component maxes out first, when requests start failing, p99 latency, and how far autoscaling went.
+- **Run a load test.** Ramp, spike or hold traffic for up to 10 minutes on the server. Add failures to see how the design copes: a component can go down, slow down or lose part of its capacity, and several can follow or overlap. The report shows where the design tops out, which component maxes out first, when requests start failing, p99 latency, and how far autoscaling went.
 - **Set targets and compare.** Give the design targets for p99, failures and monthly cost, and each load test shows pass or fail. Pin a result as a baseline, change the design, and run again to see the difference on the same chart.
 - **Take a challenge.** Pick one from the examples menu, such as scaling the monolith to 2,000 req/s under $1,500 a month, and pass its load test. Users have to reach a database, and components keep their standard capacity, latency and hit rate.
 - **Read the cost.** A rough monthly cost, from list prices per replica, sits next to latency (average and p99) and failure rate.
@@ -38,6 +38,7 @@ The model is deliberately simple, so it's easy to reason about:
 - Clients, load balancers, API gateways, rate limiters and queues split traffic across their outputs. Servers call every dependency, and pub/sub topics deliver every message to each subscriber.
 - A rate limiter has no buffer: it rejects everything above its limit at once.
 - A down component has no capacity. Splitting components skip down targets while another is up.
+- A slowed component keeps the same workers. Each request occupies one for longer, so it also serves fewer.
 - Callers give up after a component's timeout, and retry failed calls as many times as its retries allow, which adds load while it struggles.
 - Autoscaling adds replicas, up to a maximum, once utilization has stayed above the target for the scale delay. It removes them one at a time when utilization stays below half the target.
 - A circuit breaker opens once more than its threshold of calls fail. Callers then fail 90% of calls at once and send the rest as probes until the cooldown ends.
