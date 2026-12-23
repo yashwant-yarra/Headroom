@@ -53,7 +53,7 @@ var ErrRefused = errors.New("the AI declined to analyze this design")
 const Rules = `How the simulator works (reason with these rules, not general intuition):
 - capacity is requests/second per replica; a node's total capacity = capacity x replicas. Utilization = arriving rps / total capacity.
 - Above 100% utilization a node buffers requests (maxBacklog, default 1 second of capacity); once the buffer is full it drops requests, which become errors.
-- Latency at a node = latencyMs / (1 - utilization), capped at 20x, plus time spent waiting in the buffer.
+- Latency at a node = latencyMs plus time waiting for a free worker. Each replica has about capacity x latencyMs / 1000 workers (at least 1). Waiting is small until a node is nearly full, then climbs steeply: with one worker it equals latencyMs at 50% utilization, with 6 workers only at about 90%. More replicas shorten it further. Above 100% utilization the buffer adds its own wait.
 - users (client), load balancers, API gateways (gateway), rate limiters (ratelimiter) and queues split traffic evenly across their outgoing edges. Every other kind sends every request to each outgoing edge (calls).
 - A cache or CDN answers hitRate of requests itself and forwards the rest.
 - A queue accepts bursts into a large buffer and drains at its capacity: it trades errors for delay.
@@ -67,7 +67,8 @@ const Rules = `How the simulator works (reason with these rules, not general int
 - warmupS on a cache or CDN means it starts empty and reaches its hitRate over that many seconds; a restart or outage empties it again, so the database takes the full load meanwhile.
 - An edge's latencyMs is network time on that connection (for example between regions); it adds to every request that crosses it.
 - readReplicas on a database adds read-only capacity (capacity x readReplicas). Request types with writes true can't use it; with no request types all traffic counts as reads.
-- p95/p99 latency are estimated from queueing delay, so they grow much faster than the average as a node nears saturation.
+- A node's workers are not held while it waits for its dependencies, so a slow dependency adds latency but does not use up the capacity of its callers. Say so if a design's real risk is callers running out of threads or connections.
+- latencyMs is an average: individual requests vary, so p99 is about 4.6x latencyMs for a single idle node, and grows as waiting does. A few slow requests (cache misses, a slow request type) can set p99 while barely moving the average.
 - Served traffic estimates the requests offered this tick that finish across their required paths. Requests still in buffers are neither served nor failed. Fan-out estimates assume independent dependency outcomes.
 - Request types divide client traffic in proportion to their weights. A type with routes listed for a component uses only those outgoing edges at that component. At other components it follows the default routes. All types share capacity and buffers.
 - A request type's queueableShare goes through queueRoutes where configured and uses its usual routes elsewhere. A queueable request responds when its first queue or pub/sub topic accepts it. A full broker rejects new arrivals. Workers and downstream failures still affect component metrics, but do not change acknowledgements already sent. A path without a broker waits for its regular response.
