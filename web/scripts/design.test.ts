@@ -1,7 +1,7 @@
 // Run: node --test web/scripts/design.test.ts
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applyChanges, edge, exportJSON, importJSON, pack, toGraph, toNode, unpack } from '../src/design.ts'
+import { applyChanges, bypass, edge, exportJSON, importJSON, pack, toGraph, toNode, unpack } from '../src/design.ts'
 
 const catalog = { client: { kind: 'client' }, server: { kind: 'server' } } as any
 const design = {
@@ -63,4 +63,19 @@ test('a limit on requests at once survives a share link and AI changes round it'
   assert.equal(back?.nodes[1].data.maxConcurrent, 200)
   assert.equal(toGraph(back!.nodes, back!.edges).nodes[1].maxConcurrent, 200)
   assert.equal(change(2e6).skipped, 1)
+})
+
+test('deleting a component keeps the latency of the connections it joined', () => {
+  const link = (from: string, to: string, latencyMs?: number) => ({ ...edge(from, to), ...(latencyMs ? { data: { latencyMs } } : {}) })
+  const without = (edges: ReturnType<typeof link>[], ...ids: string[]) =>
+    ids.reduce((left, id) => bypass(left, id, []).edges, edges).map((e) => [e.source, e.target, e.data?.latencyMs])
+
+  assert.deepEqual(without([link('app', 'cache', 80), link('cache', 'db')], 'cache'), [['app', 'db', 80]])
+  assert.deepEqual(without([link('app', 'cache'), link('cache', 'db', 80)], 'cache'), [['app', 'db', 80]])
+  assert.deepEqual(without([link('u', 'lb', 10), link('lb', 'app', 5), link('app', 'db', 80)], 'lb', 'app'), [['u', 'db', 95]])
+  assert.deepEqual(without([link('app', 'cache'), link('cache', 'db')], 'cache'), [['app', 'db', undefined]])
+  // A connection that was already there keeps its own latency.
+  assert.deepEqual(without([link('app', 'db', 7), link('app', 'cache', 80), link('cache', 'db', 80)], 'cache'), [['app', 'db', 7]])
+  // The total stays within what a share link accepts.
+  assert.deepEqual(without([link('a', 'b', 9000), link('b', 'c', 9000)], 'b'), [['a', 'c', 10000]])
 })

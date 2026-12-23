@@ -265,14 +265,17 @@ export function applyChanges(
 }
 
 // bypass removes a node's edges and reconnects its upstream to its downstream,
-// so deleting a cache leaves servers talking to the database directly.
+// so deleting a cache leaves servers talking to the database directly. The new
+// connection takes the latency of both it replaces.
 export function bypass(edges: Edge[], id: string, requestTypes: RequestType[]) {
   const ins = edges.filter((e) => e.target === id)
   const outs = edges.filter((e) => e.source === id)
   const kept = edges.filter((e) => e.source !== id && e.target !== id)
   for (const incoming of ins) for (const outgoing of outs) {
-    if (!kept.some((e) => e.source === incoming.source && e.target === outgoing.target))
-      kept.push(edge(incoming.source, outgoing.target, incoming.sourceHandle, outgoing.targetHandle))
+    if (kept.some((e) => e.source === incoming.source && e.target === outgoing.target)) continue
+    const joined = edge(incoming.source, outgoing.target, incoming.sourceHandle, outgoing.targetHandle)
+    const latencyMs = Math.min(latencyOf(incoming) + latencyOf(outgoing), limits.latencyMs)
+    kept.push(latencyMs ? { ...joined, data: { latencyMs } } : joined)
   }
   return {
     edges: kept,
