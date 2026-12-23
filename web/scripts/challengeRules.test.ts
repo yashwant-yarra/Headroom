@@ -43,3 +43,14 @@ test('cloud services keep their own standard figures', () => {
   assert.equal(withApp({ service: 'aws.lambda', capacity: 1000, latencyMs: 50 }), null)
   assert.match(withApp({ service: 'aws.lambda', capacity: 1001, latencyMs: 50 })!, /1,000 req\/s/)
 })
+
+test('a busy shard stays busy', () => {
+  const split = (over: object) => make('db', 'database', { shards: 4, ...over })
+  const hot = { ...start, nodes: [start.nodes[0], start.nodes[1], split({ hotShare: 0.5 })] }
+  const check = (db: object) => challengeIssue({ nodes: [start.nodes[0], start.nodes[1], split(db)], edges: start.edges }, hot, catalog)
+  assert.equal(check({ hotShare: 0.5, shards: 8, replicas: 3 }), null)
+  assert.match(check({ hotShare: 0.2 })!, /back to 50% of requests on the busiest shard/)
+  assert.match(check({})!, /busiest shard/)
+  assert.equal(check({ shards: 1 }), null) // not split at all
+  assert.equal(issue([start.nodes[0], start.nodes[1], split({})]), null) // nothing was busy to begin with
+})

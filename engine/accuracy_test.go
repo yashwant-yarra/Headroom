@@ -71,8 +71,25 @@ func replay(g Graph, starts []float64, r *rand.Rand) []request {
 	return all
 }
 
-// serve runs requests, in order of arrival, through a component's replicas in turn.
+// serve runs requests, in order of arrival, through a component's replicas in turn. A split
+// database first sends each request to the shard its data is on.
 func serve(n Node, all []request, here []int, r *rand.Rand) {
+	if n.Shards > 1 {
+		by := make([][]int, n.Shards)
+		hot := max(n.HotShare, 1/float64(n.Shards))
+		for _, i := range here {
+			shard := 0
+			if r.Float64() >= hot {
+				shard = 1 + r.IntN(n.Shards-1)
+			}
+			by[shard] = append(by[shard], i)
+		}
+		n.Shards = 0
+		for _, part := range by {
+			serve(n, all, part, r)
+		}
+		return
+	}
 	replicas := baseReplicas(n)
 	workers := int(math.Max(1, math.Ceil(n.Capacity*n.LatencyMs/1000-1e-9)))
 	buffer := n.MaxBacklog / float64(replicas)
@@ -141,6 +158,10 @@ func accuracyDesigns() map[string]Graph {
 	db := func(replicas int) Node {
 		return node("db", Database, func(n *Node) { n.Replicas, n.LatencyMs = replicas, 16 }) // 8 workers each
 	}
+	split := func(n Node, shards int, hotShare float64) Node {
+		n.Shards, n.HotShare = shards, hotShare
+		return n
+	}
 	users := node("u", Client, func(n *Node) { n.RPS = 1 })
 	return map[string]Graph{
 		"one server":  {Nodes: []Node{users, server("app", 1)}, Edges: []Edge{{From: "u", To: "app"}}},
@@ -152,6 +173,8 @@ func accuracyDesigns() map[string]Graph {
 		"app and database": {Nodes: []Node{users, server("app", 3), db(2)}, Edges: []Edge{{From: "u", To: "app"}, {From: "app", To: "db"}}},
 		"balanced, cached": {Nodes: []Node{users, node("lb", LoadBalancer, nil), server("a", 2), server("b", 2), node("cache", Cache, nil), db(1)},
 			Edges: []Edge{{From: "u", To: "lb"}, {From: "lb", To: "a"}, {From: "lb", To: "b"}, {From: "a", To: "cache"}, {From: "b", To: "cache"}, {From: "cache", To: "db"}}},
+		"split database": {Nodes: []Node{users, server("app", 6), split(db(1), 4, 0)}, Edges: []Edge{{From: "u", To: "app"}, {From: "app", To: "db"}}},
+		"hot shard":      {Nodes: []Node{users, server("app", 6), split(db(1), 4, 0.4)}, Edges: []Edge{{From: "u", To: "app"}, {From: "app", To: "db"}}},
 		"distant region": {Nodes: []Node{users, server("app", 2), db(2)}, Edges: []Edge{{From: "u", To: "app"}, {From: "app", To: "db", LatencyMs: 80}}},
 	}
 }

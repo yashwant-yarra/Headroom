@@ -100,4 +100,18 @@ export const scenarios: Scenario[] = [
       edges: [edge('shoppers', 'lb'), edge('lb', 'api'), edge('api', 'orders'), edge('orders', 'workers'), edge('workers', 'db')],
     }),
   },
+  {
+    id: 'hot-shard',
+    name: 'Split database with a hot shard',
+    blurb: 'Four shards could take 2,000 req/s, but one customer sends half the traffic to one of them. Select the database to compare the shards.',
+    build: (c) => ({
+      rps: 900,
+      nodes: [
+        makeNode(c, 'client', 'users', 0, 80),
+        makeNode(c, 'server', 'app', COL, 80, { replicas: 6 }),
+        makeNode(c, 'database', 'db', COL * 2, 80, { label: 'Orders', shards: 4, hotShare: 0.5 }),
+      ],
+      edges: [edge('users', 'app'), edge('app', 'db')],
+    }),
+  },
 ]

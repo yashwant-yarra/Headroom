@@ -25,6 +25,8 @@ export type NodeParams = {
   breakerCooldownS?: number
   warmupS?: number
   readReplicas?: number
+  shards?: number // database: parts the data is split into, each with its own replicas
+  hotShare?: number // database: share of requests that go to the busiest shard
   maxConcurrent?: number // server: requests one replica holds at once
   service?: string // cloud service this stands for, e.g. "aws.sqs"
   width?: number // group boxes only
@@ -45,7 +47,7 @@ export type RequestType = {
 export type Graph = { nodes: GraphNode[]; edges: GraphEdge[]; requestTypes?: RequestType[] }
 
 export type NodeState = { in: number; out: number; util: number; backlog: number; dropped: number; latencyMs: number; replicas: number; retried?: number
-  inProgress?: number; limitRps?: number; atLimit?: boolean; breakerOpen?: boolean; hitRate?: number; degraded?: number }
+  inProgress?: number; limitRps?: number; atLimit?: boolean; breakerOpen?: boolean; hitRate?: number; degraded?: number; othersUtil?: number }
 export type RequestMetrics = { rps: number; throughput: number; errorRate: number; latencyMs: number; p95Ms: number; p99Ms: number }
 export type RequestStats = RequestMetrics & { synchronous?: RequestMetrics; queueable?: RequestMetrics }
 // Where the average response time goes. The parts add up to it.

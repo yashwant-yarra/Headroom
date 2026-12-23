@@ -163,6 +163,7 @@ const fieldName: Record<string, string> = {
   timeoutMs: 'timeout (ms)',
   breakerThreshold: 'circuit breaker threshold',
   readReplicas: 'read replicas',
+  shards: 'shards',
   maxConcurrent: 'requests at once per replica',
 }
 

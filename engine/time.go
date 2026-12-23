@@ -38,8 +38,7 @@ func (s *Sim) TimeSpent() TimeSpent {
 		return out
 	}
 	for _, i := range s.order {
-		n, own := s.g.Nodes[i], s.delays[i].mean
-		work := min(s.latency(i), own)
+		n := s.g.Nodes[i]
 		var here NodeTime
 		for j, lane := range s.lanes {
 			f := &s.flows[i][j]
@@ -54,24 +53,29 @@ func (s *Sim) TimeSpent() TimeSpent {
 				here.WorkMs += calls * f.path.mean
 				continue
 			}
-			outs, each := s.liveOuts(i, lane.routes[i]), 1.0
+			outs, each := s.liveOuts(i, lane.routes[i]), 1-s.answers(i, lane)
 			if splits(n.Kind) && len(outs) > 0 {
-				each = 1 / float64(len(outs))
+				each /= float64(len(outs))
 			}
-			each *= 1 - s.answers(i, lane)
-			full := own
+			var down, on float64 // ms on dependencies, and how often a request gets there
 			for _, ei := range outs {
-				full += each * (s.flows[s.edgeTo[ei]][j].path.mean + s.edgeLat[ei])
+				down += each * (s.flows[s.edgeTo[ei]][j].path.mean + s.edgeLat[ei])
 			}
-			if full == 0 {
-				continue
+			for _, pool := range s.pools[i] {
+				own := pool.own.mean
+				if own+down == 0 {
+					continue
+				}
+				// More than once with retries, less with a timeout.
+				times := calls * pool.share * pool.lanes[j].took / (own + down)
+				work := min(s.latency(i), own)
+				here.WorkMs += times * work
+				here.WaitMs += times * (own - work)
+				on += times
 			}
-			calls *= f.path.mean / full // more with retries, less with a timeout
-			here.WorkMs += calls * work
-			here.WaitMs += calls * (own - work)
 			for _, ei := range outs {
-				reached[s.edgeTo[ei]][j] += calls * each
-				out.NetworkMs += calls * each * s.edgeLat[ei]
+				reached[s.edgeTo[ei]][j] += on * each
+				out.NetworkMs += on * each * s.edgeLat[ei]
 			}
 		}
 		if here != (NodeTime{}) {
