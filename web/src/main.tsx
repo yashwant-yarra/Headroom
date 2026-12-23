@@ -8,7 +8,7 @@ import { themes, defaultThemeSlug } from './astryx-themes'
 import '@fontsource-variable/archivo/wdth.css'
 import './index.css'
 import Home from './Home'
-import { APPLICATION_DESIGN_PATH, SYSTEM_DESIGN_PATH, systemDesignURL } from './navigation'
+import { APPLICATION_DESIGN_PATH, changesDesign, SYSTEM_DESIGN_PATH, systemDesignURL } from './navigation'
 
 type Mode = 'light' | 'dark'
 const SystemDesign = lazy(() => import('./App'))
@@ -21,6 +21,11 @@ if (designURL) {
   document.title = 'System Design | Headroom'
 }
 if (isApplicationDesign) document.title = 'Application Design | Headroom'
+
+// A share link pasted into an open tab changes only the hash, so the browser keeps the page as it is.
+window.addEventListener('hashchange', (e) => {
+  if (changesDesign(e.oldURL, e.newURL)) location.reload()
+})
 
 // Theme owns <html data-theme>; index.html sets it before first paint.
 function Root() {

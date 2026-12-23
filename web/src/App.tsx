@@ -28,7 +28,7 @@ import { RequestMixPanel } from './RequestMixPanel'
 import { Palette, paletteItems, type Item } from './Palette'
 import { scenarios, type Scenario } from './scenarios'
 import { api, load, loadEngine, setDegraded, setRPS, step, type Catalog, type Change, type NodeParams, type Profile, type Report, type RequestType, type SimState } from './sim'
-import { APPLICATION_DESIGN_PATH, SYSTEM_DESIGN_PATH } from './navigation'
+import { APPLICATION_DESIGN_PATH, SYSTEM_DESIGN_PATH, linkedDesign } from './navigation'
 import { FlowEdge, GroupBox, LiveContext, SysNode } from './SysNode'
 
 const nodeTypes = { sys: SysNode, grp: GroupBox }
@@ -40,10 +40,10 @@ const SPIKE_SECONDS = 4
 const tabs = ['Component', 'Traffic', 'Load test', 'Ask AI'] as const
 const tabID = (tab: (typeof tabs)[number]) => tab.toLowerCase().replace(' ', '-')
 
-let initial: { design: Design; shared: boolean } | null = null
+let initial: { design: Design; shared: boolean; notice?: string } | null = null
 
 const pageParams = new URLSearchParams(location.search)
-const shareFragment = new URLSearchParams(location.hash.slice(1)).get('d')
+const shareFragment = linkedDesign(location.hash)
 const savedDesignID = shareFragment ? null : pageParams.get('design')
 const linkedExample = shareFragment || savedDesignID ? undefined : scenarios.find((scenario) => scenario.id === pageParams.get('example'))
 const linkedChallenge = shareFragment || savedDesignID || linkedExample ? undefined : challenges.find((c) => c.id === pageParams.get('challenge'))
@@ -53,9 +53,12 @@ const CHAOS_DOWN_S = 8
 function initialDesign(cat: Catalog, example: Scenario | undefined) {
   if (initial) return initial
   const shared = shareFragment ? unpack(shareFragment, cat) : null
-  const saved = () => unpack(localStorage.getItem(STORE) ?? '', cat) ?? unpack(localStorage.getItem(OLD_STORE) ?? '', cat)
-  initial = { design: example?.build(cat) ?? shared ?? saved() ?? scenarios[0].build(cat), shared: !example && !!shared }
-  return initial
+  const design = example?.build(cat) ?? shared
+  if (design) return initial = { design, shared: !example }
+  const draft = unpack(localStorage.getItem(STORE) ?? '', cat) ?? unpack(localStorage.getItem(OLD_STORE) ?? '', cat)
+  const notice = shareFragment === null ? undefined :
+    `It may be damaged or incomplete. Try copying the whole link again. This is ${draft ? 'your own draft' : 'an example'} instead.`
+  return initial = { design: draft ?? scenarios[0].build(cat), shared: false, notice }
 }
 
 type ThemeProps = { theme: 'light' | 'dark'; onToggleTheme: () => void }
@@ -82,7 +85,7 @@ export default function App(themeProps: ThemeProps) {
   return (
     <ReactFlowProvider>
       {savedDesignID ? <CloudDesign catalog={catalog} id={savedDesignID} {...themeProps} /> :
-        <Editor catalog={catalog} initial={initialDesign(catalog, linkedExample ?? linkedChallenge).design} shared={initial?.shared}
+        <Editor catalog={catalog} initial={initialDesign(catalog, linkedExample ?? linkedChallenge).design} shared={initial?.shared} linkNotice={initial?.notice}
           example={linkedExample ?? linkedChallenge} initialChallenge={linkedChallenge} {...themeProps} />}
     </ReactFlowProvider>
   )
@@ -134,10 +137,11 @@ function CloudDesign({ catalog, id, ...themeProps }: { catalog: Catalog; id: str
   )
 }
 
-function Editor({ catalog, initial, shared, example, savedName, initialChallenge, theme, onToggleTheme }: {
+function Editor({ catalog, initial, shared, linkNotice, example, savedName, initialChallenge, theme, onToggleTheme }: {
   catalog: Catalog
   initial: Design
   shared?: boolean // opened from a share link
+  linkNotice?: string // shown when the share link couldn't be opened
   example?: Scenario
   savedName?: string
   initialChallenge?: Challenge
@@ -156,6 +160,7 @@ function Editor({ catalog, initial, shared, example, savedName, initialChallenge
   const [preview, setPreview] = useState<{ key: string; state: SimState; history: Sample[] } | null>(null)
   const [simError, setSimError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
+  const [notice, setNotice] = useState(linkNotice)
   const [highlight, setHighlight] = useState<string | null>(null)
   const [tab, setTab] = useState<(typeof tabs)[number]>('Component')
   const [report, setReport] = useState<{ r: Report; key: string; cost: number } | null>(null)
@@ -164,6 +169,7 @@ function Editor({ catalog, initial, shared, example, savedName, initialChallenge
   const { screenToFlowPosition, fitView } = useReactFlow()
   const counter = useRef(0)
   const testRequest = useRef(0)
+  const ownLink = useRef(shareFragment) // the design in this page's link, as last read or saved
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const isolated = !!example || savedName !== undefined
 
@@ -228,8 +234,11 @@ function Editor({ catalog, initial, shared, example, savedName, initialChallenge
   // so opening one never replaces the visitor's workspace.
   const autosave = useCallback((snap: string) => {
     if (isolated) return
-    if (shared) window.history.replaceState(window.history.state, '', `#d=${encodeURIComponent(snap)}`)
-    else localStorage.setItem(STORE, snap)
+    if (!shared) localStorage.setItem(STORE, snap)
+    else if (linkedDesign(location.hash) === ownLink.current) { // otherwise another link is opening in this tab
+      window.history.replaceState(window.history.state, '', `#d=${encodeURIComponent(snap)}`)
+      ownLink.current = snap
+    }
   }, [isolated, shared])
   useEffect(() => {
     const save = () => autosave(snapshot)
@@ -321,6 +330,7 @@ function Editor({ catalog, initial, shared, example, savedName, initialChallenge
     setRequestTypes(d.requestTypes ?? [])
     setSlo(d.slo ?? {})
     setChallenge(undefined)
+    setNotice(undefined)
     setPreview(null)
     setSpikeLeft(0)
     setHighlight(null)
@@ -596,6 +606,15 @@ function Editor({ catalog, initial, shared, example, savedName, initialChallenge
               {blocked && <p className="challenge__issue" role="status">Can't pass yet. {blocked}</p>}
             </div>
             <button className="btn btn--quiet" onClick={() => setChallenge(undefined)} aria-label="Dismiss challenge">×</button>
+          </div>
+        )}
+        {notice && (
+          <div className="challenge" role="alert">
+            <div>
+              <strong>This share link can't be opened</strong>
+              <p>{notice}</p>
+            </div>
+            <button className="btn btn--quiet" onClick={() => setNotice(undefined)} aria-label="Dismiss message">×</button>
           </div>
         )}
         {nodes.length === 0 && <p className="canvas__empty">Add a component from the palette to start.</p>}
