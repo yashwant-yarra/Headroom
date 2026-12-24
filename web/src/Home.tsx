@@ -24,7 +24,7 @@ const features = [
   },
   {
     title: 'Run repeatable load tests',
-    description: 'Ramp, spike, or hold traffic for up to ten minutes. See which component saturates first and compare latency, failure rates, and throughput by request type.',
+    description: 'Ramp, spike, or hold traffic, follow a whole day, or replay traffic you recorded, for up to 24 hours. See which component saturates first and compare latency, failure rates, and throughput by request type.',
   },
   {
     title: 'Try fixes with Claude or ChatGPT',
@@ -90,7 +90,7 @@ export default function Home({ theme, onToggleTheme }: {
                     <a className="home__text-link" href={exampleURL('read-heavy-cache')}>Read-heavy with cache</a>
                   </figcaption>
                   <img
-                    src="/simulator-preview.jpg"
+                    src={theme === 'light' ? '/simulator-preview.jpg' : '/simulator-preview-dark.jpg'}
                     width={1600}
                     height={1000}
                     alt="Traffic fans out to three overloaded application servers before reaching a cache and database."
@@ -99,9 +99,9 @@ export default function Home({ theme, onToggleTheme }: {
                     <dt>Offered traffic</dt>
                     <dd>1.1k <small>req/s</small></dd>
                     <dt>Average latency</dt>
-                    <dd>1,408 <small>ms</small></dd>
+                    <dd>1,026 <small>ms</small></dd>
                     <dt>Failed requests</dt>
-                    <dd className="home__metric--failure">18%</dd>
+                    <dd className="home__metric--failure">15%</dd>
                   </dl>
                 </figure>
               </section>
