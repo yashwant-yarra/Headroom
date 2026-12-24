@@ -6,6 +6,8 @@ Draw a system design, turn up the traffic, and watch where it breaks. Claude exp
 
 The home page opens two workspaces:
 
+![Headroom home page: an example run beside the headline, above links to System Design and Application Design](docs/homepage.jpg)
+
 - **System Design** is the simulator. The home page examples open a fresh canvas and leave your autosaved workspace intact.
 - **Application Design** maps the screens and steps of an app on a separate canvas. See [Application Design](#application-design).
 
