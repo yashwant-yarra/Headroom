@@ -21,3 +21,24 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: make test
       - run: make build
+
+  # Cloud Build deploys the production branch, so only commits on main that pass are deployed.
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency: release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Move production to this commit
+        run: |
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/production 2>/dev/null; then
+            echo "production already has this commit"
+          else
+            git push origin "$GITHUB_SHA:refs/heads/production"
+          fi
