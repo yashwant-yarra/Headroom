@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -57,6 +58,34 @@ func TestLoadTestFindsBreakingPointAndRateLimits(t *testing.T) {
 	post(t, ts, "/api/loadtest", body, nil)
 	if code, _ := post(t, ts, "/api/loadtest", body, nil); code != 429 {
 		t.Fatalf("third request should be rate limited, got %d", code)
+	}
+}
+
+func TestRateLimitsVisitorsBehindAProxySeparately(t *testing.T) {
+	l := newLimiter(rate.Every(time.Hour), 2)
+	allow := func(forwarded string) bool {
+		req := httptest.NewRequest(http.MethodPost, "/api/loadtest", nil)
+		req.Header.Set("X-Forwarded-For", forwarded)
+		return l.allowRequest(req)
+	}
+	allow("visitor-a, proxy")
+	if !allow("visitor-a, proxy") || allow("visitor-a, proxy") {
+		t.Fatal("a visitor should get 2 requests")
+	}
+	if !allow("visitor-b, proxy") {
+		t.Fatal("one visitor used up another's limit")
+	}
+	passed := 3 // so far, through this proxy
+	for i := range 100 {
+		if allow(fmt.Sprintf("made-up-%d, proxy", i)) {
+			passed++
+		}
+	}
+	if passed != 2*sharedFactor {
+		t.Fatalf("one address passed on %d requests, want %d", passed, 2*sharedFactor)
+	}
+	if !allow("visitor-c") || !allow("visitor-c") || allow("visitor-c") {
+		t.Fatal("a direct visitor should get 2 requests")
 	}
 }
 

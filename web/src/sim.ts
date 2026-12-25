@@ -177,6 +177,6 @@ export async function api<T>(path: string, body: unknown, headers: Record<string
     throw new ApiError(0, "Couldn't reach the server. Check your connection and try again.")
   }
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new ApiError(res.status, data.error ?? `The server answered ${res.status}.`)
+  if (!res.ok) throw new ApiError(res.status, data.error ?? (res.status === 504 ? 'That took too long. Try again.' : `The server answered ${res.status}.`))
   return data as T
 }

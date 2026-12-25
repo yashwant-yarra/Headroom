@@ -66,7 +66,7 @@ func (s *server) routes(staticDir string) *http.ServeMux {
 	// Claude and ChatGPT call this from their servers, so the limit is per calling address.
 	mcpH := connector.Handler()
 	limited := http.MaxBytesHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.mcpCalls.allow(clientIP(r)) {
+		if !s.mcpCalls.allowRequest(r) {
 			writeErr(w, http.StatusTooManyRequests, "Too many requests. Try again in a few seconds.")
 			return
 		}
@@ -85,7 +85,7 @@ func (s *server) routes(staticDir string) *http.ServeMux {
 }
 
 func (s *server) handleLoadTest(w http.ResponseWriter, r *http.Request) {
-	if !s.loadtests.allow(clientIP(r)) {
+	if !s.loadtests.allowRequest(r) {
 		writeErr(w, http.StatusTooManyRequests, "Too many load tests at once. Wait a few seconds and run it again.")
 		return
 	}
@@ -106,7 +106,7 @@ func (s *server) handleLoadTest(w http.ResponseWriter, r *http.Request) {
 
 // handleFit works out component settings from the results of a real load test.
 func (s *server) handleFit(w http.ResponseWriter, r *http.Request) {
-	if !s.loadtests.allow(clientIP(r)) {
+	if !s.loadtests.allowRequest(r) {
 		writeErr(w, http.StatusTooManyRequests, "Too many requests at once. Wait a few seconds and try again.")
 		return
 	}
@@ -130,7 +130,7 @@ func (s *server) handleFit(w http.ResponseWriter, r *http.Request) {
 // handleCheapest finds the cheapest of several designs, and sizes for its components, that
 // achieves the goals under a load test.
 func (s *server) handleCheapest(w http.ResponseWriter, r *http.Request) {
-	if !s.loadtests.allow(clientIP(r)) {
+	if !s.loadtests.allowRequest(r) {
 		writeErr(w, http.StatusTooManyRequests, "Too many requests at once. Wait a few seconds and try again.")
 		return
 	}
@@ -253,15 +253,16 @@ func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-// clientIP takes the last X-Forwarded-For entry: Cloud Run's front end appends the
-// real client address there, while earlier entries can be spoofed by the client.
-func clientIP(r *http.Request) string {
+// clientIPs returns the address that connected to Cloud Run and the visitor it says it speaks for.
+// Cloud Run's front end appends the connecting address to X-Forwarded-For. On a custom domain that
+// is the proxy in front, and the first entry is the visitor, but anyone can make up that entry.
+func clientIPs(r *http.Request) (conn, visitor string) {
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[len(parts)-1])
+		return strings.TrimSpace(parts[len(parts)-1]), strings.TrimSpace(parts[0])
 	}
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	return host
+	return host, host
 }
 
 // shortcut: per-instance memory, so limits multiply with Cloud Run instances; move to Memorystore if abused.
@@ -276,16 +277,33 @@ func newLimiter(every rate.Limit, burst int) *limiter {
 	return &limiter{every: every, burst: burst, by: map[string]*rate.Limiter{}}
 }
 
-func (l *limiter) allow(key string) bool {
+// sharedFactor is how many visitors' worth of requests one proxy address may pass on.
+const sharedFactor = 10
+
+// allowRequest limits each visitor. Visitors behind one proxy also share a wider limit, so making
+// up visitor addresses gains little.
+func (l *limiter) allowRequest(r *http.Request) bool {
+	conn, visitor := clientIPs(r)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.by) > 50000 {
 		l.by = map[string]*rate.Limiter{} // bound memory; resetting only loosens limits briefly
 	}
+	if visitor == conn {
+		return l.get(conn, 1).Allow()
+	}
+	shared := l.get("shared "+conn, sharedFactor)
+	if shared.Tokens() < 1 { // before adding an entry for a visitor who may be made up
+		return false
+	}
+	return l.get(conn+" for "+visitor, 1).Allow() && shared.Allow()
+}
+
+func (l *limiter) get(key string, factor int) *rate.Limiter {
 	lim, ok := l.by[key]
 	if !ok {
-		lim = rate.NewLimiter(l.every, l.burst)
+		lim = rate.NewLimiter(l.every*rate.Limit(factor), l.burst*factor)
 		l.by[key] = lim
 	}
-	return lim.Allow()
+	return lim
 }

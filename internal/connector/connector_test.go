@@ -1,9 +1,12 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"slices"
 	"strings"
@@ -368,5 +371,24 @@ func TestEdgeLatencyAndTargetsSurviveConnectorEdits(t *testing.T) {
 	}
 	if p := reopened.Nodes[1].Params; p.MaxConcurrent != 200 {
 		t.Fatalf("app params %+v", p)
+	}
+}
+
+func TestLinksUseTheAddressVisitorsSee(t *testing.T) {
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
+		"name": "apply_fixes", "arguments": map[string]any{"link": monolith, "changes": []ai.Change{{Op: "set_param", NodeID: "app", Field: "replicas", Value: 3}}}}})
+	for forwarded, want := range map[string]string{"": "https://service.test/system-design#d=", "headroom.test": "https://headroom.test/system-design#d="} {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+		req.Host = "service.test"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if forwarded != "" {
+			req.Header.Set("X-Forwarded-Host", forwarded)
+		}
+		res := httptest.NewRecorder()
+		Handler().ServeHTTP(res, req)
+		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), want) {
+			t.Errorf("forwarded host %q: got %d %.300s", forwarded, res.Code, res.Body.String())
+		}
 	}
 }

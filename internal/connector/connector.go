@@ -487,9 +487,13 @@ func NewServer(origin string) *mcp.Server {
 func Handler() http.Handler {
 	return mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		scheme := "https"
-		if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") != "https" && (strings.HasPrefix(r.Host, "localhost") || strings.HasPrefix(r.Host, "127.0.0.1")) {
+		host := r.Host
+		if h := r.Header.Get("X-Forwarded-Host"); h != "" { // a custom domain in front of Cloud Run
+			host = h
+		}
+		if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") != "https" && (strings.HasPrefix(host, "localhost") || strings.HasPrefix(host, "127.0.0.1")) {
 			scheme = "http"
 		}
-		return NewServer(scheme + "://" + r.Host)
+		return NewServer(scheme + "://" + host)
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 }
