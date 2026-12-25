@@ -12,5 +12,6 @@ cmd/server/dist/
 # AI assistant files stay local; never in the public repo
 CLAUDE.md
 AGENTS.md
+GEMINI.md
 .claude/
 docs/superpowers/
