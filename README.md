@@ -153,6 +153,8 @@ gcloud run deploy headroom --source . --region us-central1 \
 
 No secrets are needed: AI usage is paid by each visitor, through their own key or their own Claude or ChatGPT plan. Set a budget alert in GCP Billing for the hosting itself.
 
+To deploy each change on its own, connect the repository under the service's **Source** tab and set the branch to `^production$`. GitHub moves that branch to each commit on `main` that passes the tests.
+
 ### Enable sign-in and saved designs
 
 1. Register a web app in a Firebase project for Headroom. Enable Google in Firebase Authentication, add your Headroom hostname to Authorized domains, and create the default Cloud Firestore database. Add `localhost` to Authorized domains if you plan to sign in during local development.
