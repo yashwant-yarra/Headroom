@@ -296,7 +296,8 @@ func (l *limiter) allowRequest(r *http.Request) bool {
 	if shared.Tokens() < 1 { // before adding an entry for a visitor who may be made up
 		return false
 	}
-	return l.get(conn+" for "+visitor, 1).Allow() && shared.Allow()
+	// Not tied to conn: Firebase Hosting passes on one visitor's requests from many addresses.
+	return l.get("for "+visitor, 1).Allow() && shared.Allow()
 }
 
 func (l *limiter) get(key string, factor int) *rate.Limiter {

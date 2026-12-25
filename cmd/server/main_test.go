@@ -72,6 +72,9 @@ func TestRateLimitsVisitorsBehindAProxySeparately(t *testing.T) {
 	if !allow("visitor-a, proxy") || allow("visitor-a, proxy") {
 		t.Fatal("a visitor should get 2 requests")
 	}
+	if allow("visitor-a, another-proxy") {
+		t.Fatal("a visitor got a new limit from the proxy's other address")
+	}
 	if !allow("visitor-b, proxy") {
 		t.Fatal("one visitor used up another's limit")
 	}
