@@ -2,13 +2,18 @@
 
 Draw a system design, turn up the traffic, and watch where it breaks. Claude explains the bottleneck and proposes fixes you can apply in one click.
 
-Choose **System Design** from the home page to open the simulator. The home page examples open a fresh canvas and leave your autosaved workspace intact. **Application Design** maps screens, authentication, logic, data, and outcomes on a separate canvas. Search the component palette, then click or drag a component to add it. Label transitions with user actions or branch results, set the starting step, and run a walkthrough. The checkout example includes a payment failure and retry.
-
 ![Headroom: three app servers overloaded behind a load balancer](docs/screenshot.jpg)
 
-## What you can do
+The home page opens two workspaces:
 
-- **Build a design.** Drag users, CDNs, API gateways, load balancers, rate limiters, app servers, caches, queues, databases, search indexes, object storage and external APIs onto the canvas and connect them.
+![Headroom home page: an example run beside the headline, above links to System Design and Application Design](docs/homepage.jpg)
+
+- **System Design** is the simulator. The home page examples open a fresh canvas and leave your autosaved workspace intact.
+- **Application Design** maps the screens and steps of an app on a separate canvas. See [Application Design](#application-design).
+
+## What you can do in System Design
+
+- **Build a design.** Drag users, CDNs, API gateways, load balancers, rate limiters, app servers, caches, queues, pub/sub topics, databases, search indexes, object storage and external APIs onto the canvas and connect them. Or pick AWS, Google Cloud and Azure services, which come with typical capacities and latencies. Search the palette to find one, and draw group boxes around regions or networks.
 - **Watch it under load.** Requests flow as particles. Each component fills like a gauge as it gets busier: amber under strain, red once it's overloaded and dropping requests.
 - **Mix request types.** In the Traffic tab, name the requests, set their relative weights and choose the connections each type uses at a branch. The Mixed reads and writes example sends 80% of traffic through a cache and 20% straight to the same database.
 - **Queue part of a request type.** Set its queueable share and choose any route overrides in the Traffic tab. The Checkout with queueable orders example sends 75% of orders through a queue and 25% to the workers directly.
@@ -19,11 +24,20 @@ Choose **System Design** from the home page to open the simulator. The home page
 - **Set targets and compare.** Give the design targets for p99, failures and monthly cost, and each load test shows pass or fail. Pin a result as a baseline, change the design, and run again to see the difference on the same chart.
 - **Find the cheapest design.** Headroom tries different numbers of replicas, read replicas and shards, a cache in front of each database, autoscaling and queue sizes, and keeps the cheapest that meets your targets in your load test, with room for extra traffic. If nothing does, it says what is in the way.
 - **Take a challenge.** Pick one of ten from the examples menu, such as scaling the monolith to 2,000 req/s under $1,500 a month, riding out a slow database or clearing a rush of orders, and pass its load test. Users have to reach a database, whatever is going to fail has to stay in use, and components keep their standard capacity, latency and hit rate.
-- **Make a challenge.** Under **Make this a challenge** in the Load test tab, share a design with its load test and targets by link. Headroom first checks that the design misses its targets, and says whether its own search found an answer. The link holds the whole challenge, so nothing is stored on a server.
+- **Make a challenge.** Under **Make this a challenge** in the Load test tab, share a design with its load test and targets by link. Headroom first checks that the design misses its targets, and says whether its own search found an answer, or that the design is too large to search. The link holds the whole challenge, so nothing is stored on a server.
 - **Read the cost.** An estimated monthly cost sits next to latency (average and p99) and failure rate.
 - **Ask Claude or ChatGPT on your own plan.** Add Headroom as a connector once, then press Ask Claude or Ask ChatGPT. The assistant load-tests your design, tries a fix, and sends back a link that opens the fixed design.
 - **Or ask here with your own Anthropic API key.** Claude reads the design and the load-test report, names the bottleneck, and proposes concrete changes. Apply one and the test re-runs so you can see if it worked.
-- **Share it.** A design fits in a link. **Export** saves it as a report to read or print, with a picture, the latest load test, targets, settings and costs, as an image, or as a JSON file to import later. Your work also autosaves in the browser. Opening someone's link leaves that work alone: edits to a shared design are kept in the link itself, and **Open my draft** returns to yours. Undo with Ctrl+Z, redo with Ctrl+Shift+Z or Ctrl+Y, and duplicate the selected component with Ctrl+D.
+- **Share it.** A design fits in a link. **Export** saves it as a report to read or print, with a picture, the latest load test, targets, settings and costs, as an image, or as a JSON file to import later. Your work also autosaves in the browser. Opening someone's link leaves that work alone: edits to a shared design are kept in the link itself, and **Open my draft** returns to yours. Undo with Ctrl+Z, redo with Ctrl+Shift+Z or Ctrl+Y, and duplicate the selected component with Ctrl+D. On a Mac, use Cmd instead of Ctrl.
+
+## Application Design
+
+Map screens, authentication, logic, data and outcomes, and the ways users move between them.
+
+- **Build a flow.** Search the component palette, then click or drag a component to add it. Label transitions with user actions or branch results, and set the starting step. **Tidy** arranges the steps by their distance from the start.
+- **Walk through it.** Start a walkthrough and follow the flow one step at a time. The checkout example includes a payment failure and retry.
+- **Check it.** Flow checks point out steps that can't be reached, dead ends, and decisions with fewer than two branches.
+- **Take it with you.** Download the flow as a Markdown spec or as an image.
 
 ## How it works
 
@@ -65,7 +79,7 @@ Visitors pay for their own Anthropic usage. The browser remembers their key for 
 
 ### Connector for Claude and ChatGPT
 
-`/mcp` is an [MCP](https://modelcontextprotocol.io) server (`internal/connector`), so people can use Headroom from Claude or ChatGPT and their own subscription pays for the AI. It has two tools:
+`/mcp` is an [MCP](https://modelcontextprotocol.io) server (`internal/connector`), so people can use Headroom from Claude or ChatGPT and their own subscription pays for the AI. It has two tools. Both run a one-minute ramp to three times the design's traffic, unless `profile` sets another traffic shape, peak, length or failures:
 
 - `run_load_test(link, profile?)` runs the engine on a share link and returns the report.
 - `apply_fixes(link, changes, profile?)` applies changes, re-runs the test, and returns the report before and after, plus a link that opens the fixed design.
@@ -85,11 +99,12 @@ cmd/server/      HTTP API + static files
 internal/ai/     Claude prompt, schema, call
 internal/connector/  MCP server for Claude and ChatGPT
 web/             React + Vite + React Flow frontend
+firestore.rules  owner-only access to saved designs
 ```
 
 ## Run locally
 
-Requires Go 1.26+ and Node 22.18+.
+Requires Go 1.26+ and Node 24.12+. GitHub and the `Dockerfile` use Node 26.
 
 ```bash
 make dev               # API on :8080, app on http://localhost:5173
@@ -110,6 +125,16 @@ Run a production-like build on one port:
 ```bash
 make run               # http://localhost:8080
 ```
+
+The server reads these environment variables, all optional:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `8080` | Port for the API and the built app |
+| `STATIC_DIR` | `web/dist` | Folder of the built app |
+| `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`, `FIREBASE_APP_ID` | none | [Sign-in and saved designs](#enable-sign-in-and-saved-designs), which stay off unless all four are set |
+
+Only `make dev` and `npm run dev` read the `.env` file, and only for the Firebase values.
 
 ## Deploy to Google Cloud Run
 
