@@ -42,19 +42,39 @@ export function checkFlow(flow: Pick<ApplicationFlow, 'nodes' | 'edges' | 'entry
   return issues
 }
 
-// tidyLayout: one column per step of distance from the start; unreachable steps go last.
-export function tidyLayout(flow: Pick<ApplicationFlow, 'nodes' | 'edges' | 'entryId'>): FlowStep[] {
+// A decision is drawn as a diamond, taller than the other steps.
+const heightOf = (step: FlowStep) => step.data.kind === 'Decision' ? 152 : 84
+const widthOf = (step: FlowStep) => step.data.kind === 'Decision' ? 152 : 188
+
+// tidyLayout: a column per step of distance from the start, or a row on an upright phone, with
+// unreachable steps last. Transitions that lead back go around the outside.
+export function tidyLayout(flow: Pick<ApplicationFlow, 'nodes' | 'edges' | 'entryId'>, down = false): Pick<ApplicationFlow, 'nodes' | 'edges'> {
   const depth = depths(flow)
   const last = Math.max(-1, ...depth.values()) + 1
-  const ordered = [...flow.nodes].sort((a, b) => (depth.get(a.id) ?? last) - (depth.get(b.id) ?? last))
-  const rows = new Map<number, number>()
-  const placed = new Map(ordered.map((node) => {
-    const col = depth.get(node.id) ?? last
-    const row = rows.get(col) ?? 0
-    rows.set(col, row + 1)
-    return [node.id, { x: col * 260, y: row * 125 }]
-  }))
-  return flow.nodes.map((node) => ({ ...node, position: placed.get(node.id)! }))
+  const rankOf = (id: string) => depth.get(id) ?? last
+  const ranks = Array.from({ length: last + 1 }, (_, rank) => flow.nodes.filter((step) => rankOf(step.id) === rank))
+  const placed = new Map<string, FlowStep['position']>()
+  let along = 0 // how far the flow has come
+  for (const steps of ranks) {
+    const [size, gap] = down ? [widthOf, 34] : [heightOf, 51]
+    let across = -steps.reduce((sum, step) => sum + size(step) + gap, -gap) / 2
+    for (const step of steps) {
+      placed.set(step.id, down ? { x: across, y: along } : { x: along, y: across })
+      across += size(step) + gap
+    }
+    along += down ? Math.max(0, ...steps.map(heightOf)) + 84 : 300
+  }
+  return {
+    nodes: flow.nodes.map((node) => ({ ...node, position: placed.get(node.id)! })),
+    edges: flow.edges.map((edge) => {
+      const back = rankOf(edge.target) <= rankOf(edge.source)
+      return {
+        ...edge,
+        sourceHandle: down === back ? 'right' : 'bottom',
+        targetHandle: down ? 'top' : 'left',
+      }
+    }),
+  }
 }
 
 export function flowMarkdown(flow: ApplicationFlow, referenceLabel: (step: FlowStep) => string | undefined): string {

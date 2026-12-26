@@ -16,7 +16,7 @@
     "@firebase/app": "0.16.8",
     "@firebase/auth": "1.13.13",
     "@firebase/firestore": "4.21.0",
-    "@fontsource-variable/archivo": "^5.3.0",
+    "@fontsource-variable/overpass": "^6.0.0",
     "@stylexjs/stylex": "^0.19.2",
     "@xyflow/react": "^13.0.3",
     "html-to-image": "^1.11.13",

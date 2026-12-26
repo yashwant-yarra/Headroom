@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import {
   Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider,
   useEdgesState, useNodesState, useReactFlow, type NodeProps, type XYPosition,
@@ -13,8 +13,13 @@ import {
 import { checkFlow, flowMarkdown, tidyLayout } from './applicationTools'
 import { canvasImage, download, downloadText } from './canvasImage'
 import { DesignLibrary } from './DesignLibrary'
+import { Dock, EditorBar, SheetBar, useSheet, type MenuOption } from './EditorBar'
+import { inFullDetail, useFar, useKeepInView } from './canvasView'
+import { useCompact } from './useCompact'
 import { useSnapshotHistory } from './history'
-import { APPLICATION_DESIGN_PATH, SYSTEM_DESIGN_PATH } from './navigation'
+import { Icon } from './icons'
+import { APPLICATION_DESIGN_PATH } from './navigation'
+import { Plate } from './Plate'
 import './applicationDesign.css'
 
 type ThemeProps = { theme: 'light' | 'dark'; onToggleTheme: () => void }
@@ -23,13 +28,16 @@ const params = new URLSearchParams(location.search)
 const designId = params.get('design')
 const checkoutURL = `${APPLICATION_DESIGN_PATH}?example=checkout`
 const showCheckout = params.get('example') === 'checkout'
+// The example runs left to right, or top to bottom on a phone held upright.
+const narrow = matchMedia('(max-width: 900px) and (orientation: portrait)').matches
+const exampleFlow = { ...checkoutFlow, ...tidyLayout(checkoutFlow, narrow) }
 const COMPONENT_DRAG_TYPE = 'application/x-headroom-flow-component'
 
 export default function ApplicationDesign(props: ThemeProps) {
   return (
     <ReactFlowProvider>
       {designId ? <SavedApplication id={designId} {...props} /> :
-        <FlowEditor initial={showCheckout ? checkoutFlow : undefined} isExample={showCheckout} {...props} />}
+        <FlowEditor initial={showCheckout ? exampleFlow : undefined} {...props} />}
     </ReactFlowProvider>
   )
 }
@@ -76,36 +84,30 @@ function SavedApplication({ id, ...props }: ThemeProps & { id: string }) {
 }
 
 function AppStep({ data, selected }: NodeProps<FlowStep>) {
+  const far = useFar()
   return (
-    <section className="sys application-node" data-kind={data.kind} data-group={stepComponent(data.kind)?.group} data-selected={selected}
+    <section className={`step${far ? ' step--far' : ''}`} data-kind={data.kind} data-selected={selected}
       style={{ '--accent': stepAccent(data.kind) } as CSSProperties}>
       <Handle id="left" type="target" position={Position.Left} aria-label="Left input" />
       <Handle id="top" type="target" position={Position.Top} aria-label="Top input" />
-      <div className="sys__head">
-        <StepIcon kind={data.kind} size={18} />
-        <span className="sys__label">{data.title || 'Untitled step'}</span>
+      <StepIcon kind={data.kind} />
+      <div className="step__text">
+        <span className="step__title">{data.title || 'Untitled step'}</span>
+        {data.kind !== data.title && <span className="step__kind">{data.kind}</span>}
+        {data.route && <span className="step__route">{data.route}</span>}
       </div>
-      <p className="application-node__kind">{data.kind}</p>
-      {data.route && <code className="application-node__route">{data.route}</code>}
       <Handle id="right" type="source" position={Position.Right} aria-label="Right output" />
       <Handle id="bottom" type="source" position={Position.Bottom} aria-label="Bottom output" />
     </section>
   )
 }
 
-// StepIcon matches System Design's Glyph: same stroke, colored by the step's group.
-function StepIcon({ kind, size = 16 }: { kind: StepKind; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" style={{ color: stepAccent(kind) }} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d={stepComponent(kind)?.icon} />
-    </svg>
-  )
-}
+const StepIcon = ({ kind, size }: { kind: StepKind; size?: number }) => <Plate path={stepComponent(kind)?.icon} color={stepAccent(kind)} size={size} />
 
 const nodeTypes = { appStep: AppStep }
-const edgeDefaults = { type: 'smoothstep' as const, markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--line-dim)' } }
+const edgeDefaults = { type: 'smoothstep' as const, markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--road)', width: 9, height: 9 } }
 
-function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & { initial?: ApplicationFlow; isExample?: boolean }) {
+function FlowEditor({ initial, theme, onToggleTheme }: ThemeProps & { initial?: ApplicationFlow }) {
   const [startingFlow] = useState(() => initial ?? readDraft())
   const [title, setTitle] = useState(startingFlow.title)
   const [nodes, setNodes, onNodesChange] = useNodesState(startingFlow.nodes)
@@ -114,6 +116,9 @@ function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & {
   const [trail, setTrail] = useState<string[]>([])
   const [storageError, setStorageError] = useState('')
   const [notice, setNotice] = useState('')
+  const compact = useCompact()
+  const { sheet, setSheet, tall, setTall } = useSheet()
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const { fitView, getNodesBounds, getZoom, screenToFlowPosition, setCenter } = useReactFlow<FlowStep, Transition>()
 
   const entry = nodes.find((node) => node.id === entryId) ?? nodes[0]
@@ -155,8 +160,16 @@ function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & {
     return () => { active = false }
   }, [initial, title, nodes, edges, entryId])
 
+  // On a phone the canvas follows what is being edited or walked through instead.
+  useKeepInView(compact, sheet, tall, active?.id ?? step?.id)
   const centerOn = (node: FlowStep) => {
-    void setCenter(node.position.x + 88, node.position.y + 42, { zoom: getZoom(), duration: 180 })
+    if (!compact) void setCenter(node.position.x + 94, node.position.y + 42, { zoom: getZoom(), duration: 180 })
+  }
+
+  const flash = (message: string) => {
+    setNotice(message)
+    clearTimeout(noticeTimer.current)
+    noticeTimer.current = setTimeout(() => setNotice(''), 5000)
   }
 
   const addStep = (kind: StepKind, position?: XYPosition) => {
@@ -169,6 +182,7 @@ function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & {
     const node = newStep(crypto.randomUUID(), kind, kind, x, y)
     setNodes((current) => [...current.map((item) => ({ ...item, selected: false })), { ...node, selected: true }])
     setEdges((current) => current.map((edge) => ({ ...edge, selected: false })))
+    setSheet((open) => open && 'panel')
     if (!position) centerOn(node)
   }
 
@@ -190,9 +204,12 @@ function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & {
     if (node) centerOn(node)
   }
 
+  const fit = () => void fitView({ padding: '6%', duration: 200 })
   const tidy = () => {
-    setNodes(tidyLayout({ nodes, edges, entryId }))
-    requestAnimationFrame(() => void fitView({ padding: 0.24, duration: 200 }))
+    const laid = tidyLayout({ nodes, edges, entryId }, narrow)
+    setNodes(laid.nodes)
+    setEdges(laid.edges)
+    setTimeout(fit, 50)
   }
 
   const exportSpec = () => {
@@ -205,10 +222,9 @@ function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & {
     if (!viewport || !nodes.length) return
     try {
       const bounds = getNodesBounds(nodes.map((node) => node.id)) // ids: use React Flow's measured sizes, not our copy
-      download(await canvasImage(viewport, bounds), title || 'application', 'png')
-      setNotice('')
+      download(await inFullDetail(() => canvasImage(viewport, bounds)), title || 'application', 'png')
     } catch {
-      setNotice('Could not create the image.')
+      flash('Could not create the image.')
     }
   }
 
@@ -233,7 +249,7 @@ function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & {
     setEdges([])
     setEntryId(undefined)
     setTrail([])
-    setNotice('Canvas cleared. Press Undo to bring it back.')
+    flash('Canvas cleared. Press Undo to bring it back.')
   }
 
   const removeStep = (id: string) => {
@@ -270,34 +286,34 @@ function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & {
     const node = nodes.find((item) => item.id === id)
     if (node) {
       setTrail([...previous, id])
+      setSheet('panel')
       centerOn(node)
     }
   }
 
-  const statusText = notice || storageError || (initial
-    ? `${isExample ? 'Checkout example' : 'Saved copy'} · use My designs to save your changes`
-    : 'Autosaved in this browser')
+  const starts: MenuOption[] = [
+    initial ? { label: 'Open my draft', href: APPLICATION_DESIGN_PATH } : { label: 'Checkout example', href: checkoutURL },
+  ]
+  const file: MenuOption[] = [
+    { label: 'Export the spec', description: 'Markdown', onClick: exportSpec, isDisabled: !nodes.length },
+    { label: 'Export an image', description: 'PNG', onClick: () => void exportImage(), isDisabled: !nodes.length },
+    { type: 'divider' },
+    { label: 'Clear the canvas', onClick: clearCanvas, isDisabled: !nodes.length, variant: 'destructive' },
+  ]
+  const panelTitle = active ? 'Walkthrough' : step ? 'Step' : transition ? 'Transition' : 'Details'
+  const locked = { canUndo: false, canRedo: false, undo, redo } // the flow stays as it is during a walkthrough
 
   return (
-    <div className="app app--flow">
-      <header className="topbar">
-        <h1 className="wordmark"><a className="wordmark__home" href="/" aria-label="Headroom home">Headroom</a></h1>
-        <p className="tagline">Application Design</p>
-        <div className="topbar__actions">
-          <button className="btn" aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`} onClick={onToggleTheme}>
-            {theme === 'light' ? 'Dark' : 'Light'}
-          </button>
-          <a className="btn" href={SYSTEM_DESIGN_PATH}>System Design</a>
-          {initial ? <a className="btn" href={APPLICATION_DESIGN_PATH}>Open my draft</a> : <a className="btn" href={checkoutURL}>Checkout example</a>}
-          <button type="button" className="btn" onClick={clearCanvas} disabled={nodes.length === 0}>Clear all</button>
-          <button className="btn" disabled={!nodes.length} onClick={exportSpec}>Download spec</button>
-          <button className="btn" disabled={!nodes.length} onClick={() => void exportImage()}>Download image</button>
-          <DesignLibrary suggestedName={title || 'Untitled application'}
-            getSnapshot={() => flowSnapshot({ title, nodes, edges, entryId: entry?.id })} />
-        </div>
-      </header>
+    <div className="app app--flow" data-sheet={sheet} data-tall={tall}>
+      <EditorBar workspace="application" theme={theme} onToggleTheme={onToggleTheme}
+        history={active ? locked : { canUndo, canRedo, undo, redo }} starts={starts} file={file}
+        status={initial ? { title, note: 'Save a copy to keep your changes.' } : { title, note: storageError || 'Autosaved in this browser.' }}
+        library={<DesignLibrary suggestedName={title || 'Untitled application'}
+          getSnapshot={() => flowSnapshot({ title, nodes, edges, entryId: entry?.id })} />} />
 
-      <ComponentPalette title={title} onTitle={setTitle} disabled={!!active} onAdd={addStep} />
+      <ComponentPalette disabled={!!active} onAdd={addStep}>
+        <SheetBar title="Add a step" tall={tall} setTall={setTall} onClose={() => setSheet(null)} />
+      </ComponentPalette>
 
       <main className="canvas" aria-label="Application flow canvas"
         onDragOver={(event) => {
@@ -311,28 +327,11 @@ function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & {
           const kind = event.dataTransfer.getData(COMPONENT_DRAG_TYPE)
           if (isStepKind(kind)) addStep(kind, screenToFlowPosition({ x: event.clientX, y: event.clientY }))
         }}>
-        <div className="flow-toolbar">
-          <p className="flow-toolbar__count">
-            {nodes.length} {nodes.length === 1 ? 'step' : 'steps'} · {edges.length} {edges.length === 1 ? 'transition' : 'transitions'}
-            {issues.length > 0 && <span className="flow-toolbar__issues"> · {issues.length} {issues.length === 1 ? 'issue' : 'issues'}</span>}
-          </p>
-          <div className="flow-toolbar__actions">
-            {!active && <>
-              <button className="btn" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}>Undo</button>
-              <button className="btn" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo}>Redo</button>
-              <button className="btn" title="Arrange steps by their path from the start" disabled={nodes.length < 2} onClick={tidy}>Tidy</button>
-            </>}
-            <button className={active ? 'btn' : 'btn btn--primary'} disabled={!entry}
-              onClick={() => active ? setTrail([]) : entry && preview(entry.id, [])}>
-              {active ? 'Exit walkthrough' : 'Start walkthrough'}
-            </button>
-          </div>
-        </div>
         <ReactFlow nodes={nodes.map((node) => ({
           ...node,
           className: [
-            node.id === active?.id ? 'application-step--active' : node.id === entry?.id ? 'application-step--entry' : '',
-            !active && flagged.has(node.id) ? 'application-step--issue' : '',
+            node.id === active?.id ? 'step--active' : node.id === entry?.id ? 'step--entry' : '',
+            !active && flagged.has(node.id) ? 'step--issue' : '',
           ].join(' ').trim() || undefined,
           ariaLabel: `${node.data.kind}: ${node.data.title || 'Untitled step'}${node.id === entry?.id ? ' (starting step)' : ''}`,
         }))}
@@ -350,18 +349,21 @@ function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & {
           edgesReconnectable={!active} onReconnect={(old, { source, target, sourceHandle, targetHandle }) => {
             if (!pairTaken(old.id, source, target)) updateTransition(old.id, { source, target, sourceHandle, targetHandle })
           }} deleteKeyCode={active ? null : ['Delete', 'Backspace']}
-          isValidConnection={({ source, target }) => source !== target} minZoom={0.3} fitView fitViewOptions={{ padding: 0.24 }} proOptions={{ hideAttribution: true }}>
-          <Background variant={BackgroundVariant.Lines} gap={24} className="grid" />
-          <Background variant={BackgroundVariant.Lines} gap={120} id="major" className="grid grid--major" />
+          onNodeClick={() => setSheet('panel')} onEdgeClick={() => setSheet('panel')} onPaneClick={() => { if (!active) setSheet(null) }}
+          isValidConnection={({ source, target }) => source !== target} minZoom={0.2} fitView fitViewOptions={{ padding: '6%' }} proOptions={{ hideAttribution: true }}>
+          <Background variant={BackgroundVariant.Lines} gap={96} className="grid" />
           <Controls showInteractive={false} />
         </ReactFlow>
-        {!nodes.length && <p className="canvas__empty">Add a component from the palette to start, or open the checkout example.</p>}
+        <button type="button" className="fit-view" aria-label="Fit the flow to the screen" onClick={fit}><Icon name="fit" /></button>
+        {!nodes.length && <p className="canvas__empty">{compact ? 'Tap Add to place your first step, or open the checkout example from the menu.' : 'Click a step on the left to place it, or open the checkout example.'}</p>}
+        {notice && <div className="toast" role="status">{notice}</div>}
       </main>
 
-      <aside className="panel" aria-label={active ? 'Walkthrough' : 'Properties'}>
+      <aside className="panel" aria-label={panelTitle}>
+        <SheetBar title={panelTitle} tall={tall} setTall={setTall} onClose={() => setSheet(null)} />
         {active ? (
           <div className="inspector">
-            <h2 className="panel__title">Walkthrough</h2>
+            <h2 className="panel__title panel__title--wide">Walkthrough</h2>
             <div className="flow-walk" aria-live="polite">
               <p className="field__hint">{active.data.kind}</p>
               <h3 className="flow-walk__title">{active.data.title || 'Untitled step'}</h3>
@@ -381,7 +383,7 @@ function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & {
         ) : step ? (
           <div className="inspector">
             <label className="field">
-              <span className="field__label"><StepIcon kind={step.data.kind} /> Component type</span>
+              <span className="field__label"><StepIcon kind={step.data.kind} size={20} /> Type of step</span>
               <select value={step.data.kind} onChange={(event) => {
                 const kind = event.target.value
                 if (isStepKind(kind)) updateStep({ kind, title: step.data.title === step.data.kind ? kind : step.data.title })
@@ -415,7 +417,7 @@ function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & {
                 <span className="field__label">Transitions</span>
                 {edges.filter((edge) => edge.source === step.id).map((edge) => (
                   <button key={edge.id} className="btn flow-link" onClick={() => selectTransition(edge.id)}>
-                    {edge.label || 'Continue'} → {stepName(edge.target)}
+                    <strong>{edge.label || 'Continue'}</strong> to {stepName(edge.target)}
                   </button>
                 ))}
               </div>
@@ -431,7 +433,7 @@ function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & {
           </div>
         ) : transition ? (
           <div className="inspector">
-            <h2 className="panel__title">Transition</h2>
+            <h2 className="panel__title panel__title--wide">Transition</h2>
             <label className="field">
               <span className="field__label">Action label</span>
               <input value={transition.label} maxLength={80} onChange={(event) => updateTransition(transition.id, { label: event.target.value })} />
@@ -454,28 +456,58 @@ function FlowEditor({ initial, isExample, theme, onToggleTheme }: ThemeProps & {
             <button className="btn btn--quiet" onClick={() => setEdges((current) => current.filter((edge) => edge.id !== transition.id))}>Remove transition</button>
           </div>
         ) : (
-          <div className="panel__empty">
-            <p>Select a step or transition to edit it.</p>
-            <p>Drag from a right or bottom output to a left or top input to connect steps. Press Delete to remove what's selected.</p>
-            {nodes.length > 0 && <h2 className="panel__title">Flow checks</h2>}
-            {nodes.length > 0 && !issues.length && <p>No problems found.</p>}
-            {issues.map((issue) => issue.stepId
-              ? <button key={issue.stepId + issue.message} type="button" className="flow-issue" onClick={() => selectStep(issue.stepId!)}>{issue.message}</button>
-              : <p key={issue.message} className="flow-issue">{issue.message}</p>)}
+          <div className="inspector">
+            <label className="field">
+              <span className="field__label">Application name</span>
+              <input value={title} maxLength={80} placeholder="Application name" onChange={(event) => setTitle(event.target.value)} />
+            </label>
+            {nodes.length > 0 && (
+              <section className="field" aria-label="Flow checks">
+                <span className="field__label">Flow checks</span>
+                {!issues.length && <p className="field__hint">No problems found.</p>}
+                {issues.map((issue) => issue.stepId
+                  ? <button key={issue.stepId + issue.message} type="button" className="flow-issue" onClick={() => selectStep(issue.stepId!)}>{issue.message}</button>
+                  : <p key={issue.message} className="flow-issue">{issue.message}</p>)}
+              </section>
+            )}
+            <p className="field__hint">Select a step or transition to edit it. To connect two steps, drag from the dot on one step's right or bottom edge to the next, or select a step and add a transition.</p>
           </div>
         )}
       </aside>
 
-      <footer className="readouts"><p className="field__hint" role="status">{statusText}</p></footer>
+      <footer className="readouts flow-bar">
+        <button className={active ? 'btn' : 'btn btn--primary'} disabled={!entry}
+          onClick={() => {
+            if (active) {
+              setTrail([])
+              setSheet(null)
+            } else if (entry) preview(entry.id, [])
+          }}>
+          {active ? 'Exit walkthrough' : <><Icon name="play" size={14} /> Start walkthrough</>}
+        </button>
+        <button className="btn" title="Arrange steps by their path from the start" disabled={!!active || nodes.length < 2} onClick={tidy}>Tidy</button>
+        <p className="flow-bar__count">
+          {nodes.length} {nodes.length === 1 ? 'step' : 'steps'}, {edges.length} {edges.length === 1 ? 'transition' : 'transitions'}
+        </p>
+        {!active && nodes.length > 0 && (
+          <button type="button" className={`linkish${issues.length ? ' flow-bar__issues' : ''}`} onClick={() => { selectStep(''); setSheet('panel') }}>
+            {issues.length ? `${issues.length} ${issues.length === 1 ? 'problem' : 'problems'} to fix` : 'No problems'}
+          </button>
+        )}
+      </footer>
+
+      <Dock items={[
+        { label: 'Add', icon: 'add', open: sheet === 'add', onClick: () => setSheet(sheet === 'add' ? null : 'add') },
+        { label: panelTitle, icon: 'tune', open: sheet === 'panel', onClick: () => setSheet(sheet === 'panel' ? null : 'panel') },
+      ]} />
     </div>
   )
 }
 
-function ComponentPalette({ title, onTitle, disabled, onAdd }: {
-  title: string
-  onTitle: (title: string) => void
+function ComponentPalette({ disabled, onAdd, children }: {
   disabled: boolean
   onAdd: (kind: StepKind) => void
+  children?: ReactNode
 }) {
   const [search, setSearch] = useState('')
   const query = search.trim().toLowerCase()
@@ -484,19 +516,16 @@ function ComponentPalette({ title, onTitle, disabled, onAdd }: {
 
   return (
     <nav className="palette" aria-label="Application components">
+      {children}
       <label className="palette__search">
-        <span className="visually-hidden">Application name</span>
-        <input value={title} maxLength={80} placeholder="Application name" onChange={(event) => onTitle(event.target.value)} />
-      </label>
-      <label className="palette__search">
-        <span className="visually-hidden">Search components</span>
-        <input type="search" placeholder="Search components" value={search} onChange={(event) => setSearch(event.target.value)} />
+        <span className="visually-hidden">Search steps</span>
+        <input type="search" placeholder="Search steps" value={search} onChange={(event) => setSearch(event.target.value)} />
       </label>
       {groups.map(({ label, components }, i) => components.length > 0 && (
         // key on query so groups reopen to their default when the search is cleared
         <details key={label + (query ? ':q' : '')} className="palette__group" open={!!query || i === 0}>
           <summary>{label} <span className="palette__count">{components.length}</span></summary>
-          {components.map(({ kind }) => (
+          <div className="palette__items">{components.map(({ kind }) => (
             <button key={kind} type="button" className="palette__item" title={`Add ${kind.toLowerCase()}`}
               disabled={disabled} draggable={!disabled}
               onDragStart={(event) => {
@@ -504,13 +533,13 @@ function ComponentPalette({ title, onTitle, disabled, onAdd }: {
                 event.dataTransfer.effectAllowed = 'copy'
               }}
               onClick={() => onAdd(kind)}>
-              <StepIcon kind={kind} size={18} />
+              <StepIcon kind={kind} />
               <span>{kind}</span>
             </button>
-          ))}
+          ))}</div>
         </details>
       ))}
-      {groups.every(({ components }) => !components.length) && <p className="palette__empty">No components match “{search}”.</p>}
+      {groups.every(({ components }) => !components.length) && <p className="palette__empty">No steps match “{search}”.</p>}
     </nav>
   )
 }

@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Edge } from '@xyflow/react'
 import { latencyOf, wholeNumbers, type SysNode } from './design'
 import { listPrice, nodeCost } from './cost'
 import { providerOf, serviceById } from './services'
 import type { Catalog, NodeParams, NodeState, TimeSpent } from './sim'
 import { fmt, ms } from './format'
-import { Glyph } from './SysNode'
+import { Icon } from './icons'
+import { buffers, nodeHeat } from './load'
+import { Glyph } from './Plate'
 import { shareText, timeRows } from './timeSpent'
 import { TimeSpentChart } from './TimeSpentChart'
 
@@ -49,7 +51,7 @@ const fields: Record<string, Field[]> = {
   queue: [{ key: 'maxBacklog', label: 'Buffer size', hint: 'messages held before new ones are rejected', min: 0, max: 1e7, step: 100 }],
 }
 
-export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalog, onChange, onDelete, onEdgeLatency, onGroupLatency }: {
+export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalog, links, targets, onConnect, onDisconnect, onChange, onDelete, onEdgeLatency, onGroupLatency }: {
   node: SysNode | undefined
   edge?: Edge
   onEdgeLatency: (ms: number) => void
@@ -59,6 +61,10 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
   time: TimeSpent | undefined
   labelOf: (id: string) => string
   onHighlight: (id: string) => void
+  links: Edge[] // connections leaving the selected component
+  targets: SysNode[] // components it could still connect to
+  onConnect: (target: string) => void
+  onDisconnect: (edge: Edge) => void
   onChange: (patch: Partial<NodeParams>) => void
   onDelete: () => void
 }) {
@@ -67,8 +73,8 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
     return (
       <>
         <div className="panel__empty">
-          <p>Select a component to tune it.</p>
-          <p>Drag from a right or bottom output to a left or top input to send traffic. Press Delete to remove what's selected.</p>
+          <p>Select a component to change its settings.</p>
+          <p>To send traffic from one component to another, drag from the dot on its right or bottom edge, or select it and choose where it sends traffic.</p>
         </div>
         {time && timeRows(time, labelOf).length > 0 && (
           <section aria-label="Where the time goes now">
@@ -84,7 +90,7 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
     return (
       <div className="inspector">
         <label className="field">
-          <span className="field__label"><Glyph kind="group" size={16} /> Group name</span>
+          <span className="field__label"><Glyph kind="group" size={20} /> Group name</span>
           <input value={d.label ?? ''} maxLength={64} onChange={(e) => onChange({ label: e.target.value })} />
         </label>
         <p className="field__hint">Groups label part of the design, like a VPC or a region. Drag the box to move everything inside it, and drag its corners to resize it.</p>
@@ -94,19 +100,44 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
     )
   }
   const svc = d.service ? serviceById.get(d.service) : undefined
-  const sections: [string, Field[]][] = d.kind === 'client' ? [] : [
-    ['', [...fields.common, ...(fields[d.kind] ?? [])]],
-    ['Resilience', fields.resilience],
+  const basics = d.kind === 'client' ? [] : [...fields.common, ...(fields[d.kind] ?? [])]
+  // Settings most designs leave alone stay folded away, with a word on whether they are in use.
+  const extras: [string, Field[]][] = d.kind === 'client' ? [] : [
+    ['Timeouts and retries', fields.resilience],
     ['Circuit breaker', fields.breaker],
     ['Autoscaling', fields.autoscale],
   ]
   const degraded = d.degraded ?? 0
   const spent = time && timeRows(time, labelOf, Infinity).find((r) => r.id === node.id)
 
+  const number = (f: Field) => {
+    const value = (d[f.key] as number) ?? 0
+    return (
+      <label className="field field--row" key={f.key}>
+        <span className="field__label">{f.label}</span>
+        <input
+          type="number"
+          min={f.pct ? 0 : f.min}
+          max={f.pct ? 100 : f.max}
+          step={f.pct ? 5 : f.step}
+          placeholder={f.placeholder}
+          value={f.placeholder && !value ? '' : f.pct ? Math.round(value * 100) : value}
+          onChange={(e) => {
+            const raw = Number(e.target.value)
+            if (!Number.isFinite(raw)) return
+            const v = f.pct ? raw / 100 : wholeNumbers.has(f.key) ? Math.round(raw) : raw
+            onChange({ [f.key]: Math.min(f.max, Math.max(f.min, v)) })
+          }}
+        />
+        <span className="field__hint">{f.hint}</span>
+      </label>
+    )
+  }
+
   return (
     <div className="inspector">
       <label className="field">
-        <span className="field__label"><Glyph kind={d.kind} size={16} /> Name</span>
+        <span className="field__label"><Glyph kind={d.kind} size={20} /> Name</span>
         <input value={d.label ?? ''} maxLength={64} onChange={(e) => onChange({ label: e.target.value })} />
       </label>
       {svc && (
@@ -115,6 +146,27 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
         </p>
       )}
       {d.kind === 'client' && <p className="field__hint">Set how much traffic all users send with the Traffic control below the canvas.</p>}
+      {live && d.kind !== 'client' && <Clearance node={d} live={live} />}
+      {basics.length > 0 && <fieldset className="inspector__group"><legend className="visually-hidden">Capacity</legend>{basics.map(number)}</fieldset>}
+      <section className="field" aria-label="Sends traffic to">
+        <span className="field__label">Sends traffic to</span>
+        {links.length > 0 && (
+          <ul className="links">
+            {links.map((link) => (
+              <li key={link.id}>
+                <span>{labelOf(link.target)}</span>
+                <button type="button" className="btn btn--icon btn--bare" aria-label={`Disconnect ${labelOf(link.target)}`} onClick={() => onDisconnect(link)}><Icon name="close" size={14} /></button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {targets.length > 0 ? (
+          <select value="" aria-label="Connect to another component" onChange={(e) => onConnect(e.target.value)}>
+            <option value="" disabled>Connect to…</option>
+            {targets.map((n) => <option key={n.id} value={n.id}>{n.data.label ?? n.id}</option>)}
+          </select>
+        ) : !links.length && <span className="field__hint">Add another component to connect it to.</span>}
+      </section>
       {d.kind !== 'client' && (
         <label className="field">
           <span className="field__label">Health</span>
@@ -126,53 +178,65 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
           <span className="field__hint">Take it down to see what fails. Load balancers send traffic to the targets that are still up.</span>
         </label>
       )}
-      {sections.map(([title, list]) => (
-        <fieldset className="inspector__group" key={title}>
-          {title && <legend className="field__label">{title}</legend>}
-          {list.map((f) => {
-            const value = (d[f.key] as number) ?? 0
-            return (
-              <label className="field" key={f.key}>
-                <span className="field__label">{f.label}</span>
-                <input
-                  type="number"
-                  min={f.pct ? 0 : f.min}
-                  max={f.pct ? 100 : f.max}
-                  step={f.pct ? 5 : f.step}
-                  placeholder={f.placeholder}
-                  value={f.placeholder && !value ? '' : f.pct ? Math.round(value * 100) : value}
-                  onChange={(e) => {
-                    const raw = Number(e.target.value)
-                    if (!Number.isFinite(raw)) return
-                    const v = f.pct ? raw / 100 : wholeNumbers.has(f.key) ? Math.round(raw) : raw
-                    onChange({ [f.key]: Math.min(f.max, Math.max(f.min, v)) })
-                  }}
-                />
-                <span className="field__hint">{f.hint}</span>
-              </label>
-            )
-          })}
-        </fieldset>
-      ))}
-      {d.kind !== 'client' && <PriceFields key={node.id} node={d} onChange={onChange} />}
       {live && d.kind !== 'client' && (
-        <dl className="inspector__live">
-          <dt>Arriving</dt><dd>{fmt(live.in)} req/s</dd>
-          <dt>Served</dt><dd>{fmt(live.out)} req/s</dd>
-          <dt>Waiting</dt><dd>{fmt(live.backlog)}</dd>
-          {live.inProgress !== undefined && <><dt>In progress</dt><dd>{fmt(live.inProgress)}{!!d.maxConcurrent && ` of ${fmt(d.maxConcurrent * live.replicas * (1 - (live.degraded ?? 0)))}`}</dd></>}
-          {live.othersUtil !== undefined && <><dt>Busiest shard</dt><dd>{Math.round(live.util * 100)}%</dd><dt>Other shards</dt><dd>{Math.round(live.othersUtil * 100)}% each</dd></>}
-          <dt>Latency here</dt><dd>{Math.round(live.latencyMs)} ms</dd>
-          {spent && <><dt>Part of a response</dt><dd>{ms(spent.ms)} · {shareText(spent.share)}</dd></>}
-          <dt>Cost now</dt><dd>${fmt(nodeCost(d, { rps: live.in, replicas: live.replicas }))} /mo</dd>
-          <dt>Replicas now</dt><dd>{live.replicas}</dd>
-          {!!live.retried && live.retried > 0.5 && <><dt>Retries</dt><dd>{fmt(live.retried)} req/s</dd></>}
-          {live.hitRate !== undefined && <><dt>Hit rate now</dt><dd>{Math.round(live.hitRate * 100)}%</dd></>}
-          {!!d.breakerThreshold && <><dt>Breaker</dt><dd>{live.breakerOpen ? 'Open' : 'Closed'}</dd></>}
-        </dl>
+        <More title="Live figures" key={`${node.id}:live`}>
+          <dl className="inspector__live">
+            <dt>Arriving</dt><dd>{fmt(live.in)} req/s</dd>
+            <dt>Served</dt><dd>{fmt(live.out)} req/s</dd>
+            <dt>Waiting</dt><dd>{fmt(live.backlog)}</dd>
+            {live.inProgress !== undefined && <><dt>In progress</dt><dd>{fmt(live.inProgress)}{!!d.maxConcurrent && ` of ${fmt(d.maxConcurrent * live.replicas * (1 - (live.degraded ?? 0)))}`}</dd></>}
+            {live.othersUtil !== undefined && <><dt>Busiest shard</dt><dd>{Math.round(live.util * 100)}%</dd><dt>Other shards</dt><dd>{Math.round(live.othersUtil * 100)}% each</dd></>}
+            <dt>Latency here</dt><dd>{Math.round(live.latencyMs)} ms</dd>
+            {spent && <><dt>Part of a response</dt><dd>{ms(spent.ms)}, {shareText(spent.share)}</dd></>}
+            <dt>Cost now</dt><dd>${fmt(nodeCost(d, { rps: live.in, replicas: live.replicas }))} /mo</dd>
+            <dt>Replicas now</dt><dd>{live.replicas}</dd>
+            {!!live.retried && live.retried > 0.5 && <><dt>Retries</dt><dd>{fmt(live.retried)} req/s</dd></>}
+            {live.hitRate !== undefined && <><dt>Hit rate now</dt><dd>{Math.round(live.hitRate * 100)}%</dd></>}
+            {!!d.breakerThreshold && <><dt>Breaker</dt><dd>{live.breakerOpen ? 'Open' : 'Closed'}</dd></>}
+          </dl>
+        </More>
+      )}
+      {extras.map(([title, list]) => {
+        const used = !!d[list[0].key]
+        return (
+          <More title={title} state={used ? 'On' : 'Off'} open={used} key={`${node.id}:${title}`}>
+            <fieldset className="inspector__group"><legend className="visually-hidden">{title}</legend>{list.map(number)}</fieldset>
+          </More>
+        )
+      })}
+      {d.kind !== 'client' && (
+        <More title="Price" state={d.pricePerMonth === undefined && d.pricePerMillion === undefined ? 'List price' : 'Your own'} key={`${node.id}:price`}>
+          <PriceFields node={d} onChange={onChange} />
+        </More>
       )}
       <button className="btn btn--quiet" onClick={onDelete}>Remove {d.label}</button>
     </div>
+  )
+}
+
+// Clearance is the selected component's headroom: how much more traffic it can take.
+function Clearance({ node, live }: { node: NodeParams; live: NodeState }) {
+  const heat = nodeHeat(node.kind, live)
+  const left = live.util > 0 ? live.in / live.util - live.in : 0
+  const holding = live.util >= 1 && buffers(node.kind) && live.dropped <= 0.5 // a queue at its limit still accepts work
+  return (
+    <section className={`clearance clearance--${heat}`} aria-label="Headroom now">
+      <p className="clearance__sign">
+        <strong>{holding ? 'Holding' : live.util >= 1 ? 'Full' : `${Math.floor((1 - live.util) * 100)}%`}</strong>
+        <span>{holding ? `${fmt(live.backlog)} waiting` : live.util >= 1 ? `at ${Math.round(live.util * 100)}% of its limit` : left > 0 ? `headroom, ${fmt(left)} more req/s` : 'headroom'}</span>
+      </p>
+      <div className="clearance__bar"><i style={{ width: `${Math.min(live.util, 1) * 100}%` }} /></div>
+    </section>
+  )
+}
+
+function More({ title, state, open, children }: { title: string; state?: string; open?: boolean; children: ReactNode }) {
+  const [startOpen] = useState(open)
+  return (
+    <details className="more" open={startOpen}>
+      <summary><Icon name="next" size={14} /> {title} {state && <span className="more__state">{state}</span>}</summary>
+      {children}
+    </details>
   )
 }
 
@@ -180,7 +244,7 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
 function PriceFields({ node, onChange }: { node: NodeParams; onChange: (patch: Partial<NodeParams>) => void }) {
   const list = listPrice(node)
   const field = (key: 'pricePerMonth' | 'pricePerMillion', label: string, usual = 0) => (
-    <label className="field">
+    <label className="field field--row">
       <span className="field__label">{label}</span>
       <input type="number" min={0} max={1e6} step="any" placeholder={`${Number(usual.toPrecision(3))}`} value={node[key] ?? ''}
         onChange={(e) => onChange({ [key]: e.target.value === '' ? undefined : Math.min(1e6, Math.max(0, Number(e.target.value) || 0)) })} />
@@ -188,9 +252,9 @@ function PriceFields({ node, onChange }: { node: NodeParams; onChange: (patch: P
   )
   return (
     <fieldset className="inspector__group">
-      <legend className="field__label">Price in USD</legend>
-      {field('pricePerMonth', 'Each replica, per month', list.month)}
-      {field('pricePerMillion', 'Per million requests', list.million)}
+      <legend className="visually-hidden">Price in USD</legend>
+      {field('pricePerMonth', 'USD a month, each replica', list.month)}
+      {field('pricePerMillion', 'USD per million requests', list.million)}
       <span className="field__hint">List price: {list.basis}. Enter your own to replace it. Storage and data transfer aren't included.</span>
     </fieldset>
   )

@@ -31,10 +31,21 @@ test('missing entry is reported', () => {
 })
 
 test('tidy puts steps in columns by depth, unreachable last', () => {
-  const laid = tidyLayout({ ...checkout, nodes: [...checkout.nodes, step('stray', 'Screen')] })
+  const { nodes: laid, edges } = tidyLayout({ ...checkout, nodes: [...checkout.nodes, step('stray', 'Screen')] })
   const x = Object.fromEntries(laid.map((n) => [n.id, n.position.x]))
-  assert.deepEqual(x, { cart: 0, checkout: 260, payment: 520, receipt: 780, failed: 780, stray: 1040 })
+  assert.deepEqual(x, { cart: 0, checkout: 300, payment: 600, receipt: 900, failed: 900, stray: 1200 })
   assert.notEqual(laid.find((n) => n.id === 'receipt')!.position.y, laid.find((n) => n.id === 'failed')!.position.y)
+  assert.equal(edges.find((e) => e.id === 'failed-checkout')!.sourceHandle, 'bottom') // back, around the outside
+  assert.equal(edges.find((e) => e.id === 'cart-checkout')!.sourceHandle, 'right')
+})
+
+test('tidy runs down the page on a phone, with no steps touching', () => {
+  const { nodes, edges } = tidyLayout(checkout, true)
+  const at = Object.fromEntries(nodes.map((n) => [n.id, n.position]))
+  assert.deepEqual([at.cart.y, at.checkout.y, at.payment.y, at.receipt.y], [0, 168, 336, 572])
+  assert.equal(at.receipt.y, at.failed.y)
+  assert.ok(Math.abs(at.receipt.x - at.failed.x) >= 188)
+  assert.equal(edges.find((e) => e.id === 'failed-checkout')!.sourceHandle, 'right')
 })
 
 test('markdown lists steps in path order with transitions', () => {

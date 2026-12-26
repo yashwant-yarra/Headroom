@@ -15,7 +15,12 @@ import '@xyflow/react/dist/base.css'
 import { accountError, accountsUnconfigured, useAccountSession } from './accounts'
 import { AiPanel } from './AiPanel'
 import { DesignLibrary } from './DesignLibrary'
-import { applyChanges, bypass, edge, exportJSON, importJSON, pack, reaches, toGraph, toNode, unpack, updateRoutes, type Design, type SysNode as SysNodeT } from './design'
+import { Dock, EditorBar, SheetBar, useSheet, type MenuOption } from './EditorBar'
+import { inFullDetail, useKeepInView } from './canvasView'
+import { tightestOf } from './load'
+import { useCompact } from './useCompact'
+import { Icon, type IconName } from './icons'
+import { applyChanges, bypass, edge, exportJSON, importJSON, pack, reaches, freeSpot, toGraph, toNode, unpack, updateRoutes, upright, type Design, type SysNode as SysNodeT } from './design'
 import { monthlyCost, testedUsage } from './cost'
 import { useSnapshotHistory } from './history'
 import { challenges, isChallengeRun, markPassed, passedChallenges, type Challenge } from './challenges'
@@ -34,7 +39,7 @@ import { RequestMixPanel } from './RequestMixPanel'
 import { Palette, paletteItems, type Item } from './Palette'
 import { scenarios, type Scenario } from './scenarios'
 import { api, load, loadEngine, setDegraded, setRPS, step, type Catalog, type Change, type NodeParams, type Profile, type Report, type RequestType, type SimState } from './sim'
-import { APPLICATION_DESIGN_PATH, SYSTEM_DESIGN_PATH, challengeLink, linkedChallenge, linkedDesign, sameShare, shareHash } from './navigation'
+import { SYSTEM_DESIGN_PATH, challengeLink, linkedChallenge, linkedDesign, sameShare, shareHash } from './navigation'
 import { unpackChallenge } from './sharedChallenge'
 import { FlowEdge, GroupBox, LiveContext, SysNode } from './SysNode'
 
@@ -45,6 +50,7 @@ const OLD_STORE = 'backpressure:design' // designs saved before the rename
 const TICK = 0.1
 const SPIKE_SECONDS = 4
 const tabs = ['Component', 'Traffic', 'Load test', 'Ask AI'] as const
+const tabIcons: Record<(typeof tabs)[number], IconName> = { Component: 'tune', Traffic: 'split', 'Load test': 'test', 'Ask AI': 'ask' }
 const tabID = (tab: (typeof tabs)[number]) => tab.toLowerCase().replace(' ', '-')
 
 let initial: { design: Design; shared: boolean; notice?: string; challenge?: Challenge } | null = null
@@ -59,12 +65,18 @@ const linkedExample = isShared || savedDesignID ? undefined : scenarios.find((sc
 const builtInChallenge = isShared || savedDesignID || linkedExample ? undefined : challenges.find((c) => c.id === pageParams.get('challenge'))
 const CHAOS_DOWN_S = 8
 
+// Built-in designs run left to right. On a phone held upright they run top to bottom instead.
+function buildToFit(s: Scenario, cat: Catalog): Design {
+  const d = s.build(cat)
+  return matchMedia('(max-width: 900px) and (orientation: portrait)').matches ? { ...d, ...upright(d) } : d
+}
+
 // Read once per page load. Examples and share links never touch the autosaved workspace.
 function initialDesign(cat: Catalog, example: Scenario | undefined) {
   if (initial) return initial
   const shared = shareFragment ? unpack(shareFragment, cat) : null
   const challenge = (challengeFragment && unpackChallenge(challengeFragment, cat)) || undefined
-  const design = example?.build(cat) ?? shared ?? challenge?.build(cat)
+  const design = (example && buildToFit(example, cat)) ?? shared ?? challenge?.build(cat)
   if (design) {
     const notice = shareFragment && challenge && !shared ? 'The changes in it are damaged, so this is the challenge as it started.' :
       challengeFragment && !challenge ? 'The challenge in it is damaged, so this is only the design.' : undefined
@@ -73,7 +85,7 @@ function initialDesign(cat: Catalog, example: Scenario | undefined) {
   const draft = unpack(localStorage.getItem(STORE) ?? '', cat) ?? unpack(localStorage.getItem(OLD_STORE) ?? '', cat)
   const notice = shareFragment === null && challengeFragment === null ? undefined :
     `It may be damaged or incomplete. Try copying the whole link again. This is ${draft ? 'your own draft' : 'an example'} instead.`
-  return initial = { design: draft ?? scenarios[0].build(cat), shared: false, notice }
+  return initial = { design: draft ?? buildToFit(scenarios[0], cat), shared: false, notice }
 }
 
 type ThemeProps = { theme: 'light' | 'dark'; onToggleTheme: () => void }
@@ -187,6 +199,11 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
   const ownLink = useRef(openedHash) // this page's link, as last read or saved
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const isolated = !!example || savedName !== undefined
+  const [opened, setOpened] = useState(example) // the example on the canvas, on an example's own page
+  const compact = useCompact()
+  const { sheet, setSheet, tall, setTall } = useSheet()
+  const canvas = useRef<HTMLElement>(null)
+  const importInput = useRef<HTMLInputElement>(null)
 
   // The engine only cares about topology and params, not layout, so key reloads on that.
   const graph = useMemo(() => toGraph(nodes, edges, requestTypes), [nodes, edges, requestTypes])
@@ -305,12 +322,17 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
     (it: Item, pos?: { x: number; y: number }) => {
       let id = it.idBase
       while (nodes.some((n) => n.id === id)) id = `${it.idBase}-${++counter.current}`
-      const at = pos ?? screenToFlowPosition({ x: window.innerWidth / 2 - 80, y: window.innerHeight / 2 - 40 })
+      const box = canvas.current?.getBoundingClientRect()
+      const center = screenToFlowPosition({ x: (box?.left ?? 0) + (box?.width ?? 0) / 2, y: (box?.top ?? 0) + (box?.height ?? 0) / 2 })
+      const alike = nodes.filter((n) => (n.data.kind === 'group') === (it.kind === 'group')) // components may sit in a group
+      const at = pos ?? freeSpot({ x: center.x - 94, y: center.y - 42 }, alike.map((n) => n.position))
       const node = toNode(id, { ...it.params, kind: it.kind }, at.x, at.y)
       setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), { ...node, selected: true }])
+      setEdges((es) => es.map((e) => ({ ...e, selected: false })))
       setTab('Component')
+      setSheet((open) => open && 'panel')
     },
-    [nodes, screenToFlowPosition, setNodes],
+    [nodes, screenToFlowPosition, setNodes, setEdges, setSheet],
   )
 
   const onDrop = (e: DragEvent) => {
@@ -354,7 +376,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
     setTesting(false)
     setTestError(null)
     setReport(null)
-    if (d.nodes.length) setTimeout(() => fitView({ padding: '8%', duration: 300 }), 50) // after new nodes are measured
+    if (d.nodes.length) setTimeout(() => fitView({ padding: '6%', duration: 300 }), 50) // after new nodes are measured
   }
 
   const clearCanvas = () => {
@@ -375,8 +397,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
     setRunning(false)
     root.dataset.theme = 'light'
     try {
-      await new Promise((resolve) => setTimeout(resolve, 200)) // until colors have changed over
-      return await canvasImage(viewport, getNodesBounds(nodes.map((n) => n.id)))
+      return await inFullDetail(() => canvasImage(viewport, getNodesBounds(nodes.map((n) => n.id))))
     } finally {
       root.dataset.theme = shown
       setRunning(running)
@@ -384,7 +405,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
   }
 
   const exportAs = async (kind: string) => {
-    const title = savedName ?? challenge?.name ?? example?.name ?? 'System design'
+    const title = savedName ?? challenge?.name ?? opened?.name ?? 'System design'
     if (kind === 'file') return downloadText(exportJSON(design), 'application/json', title, 'json')
     const image = await picture().catch(() => undefined)
     if (kind === 'image') return image ? download(image, title, 'png') : flash('Could not create the image.')
@@ -527,6 +548,19 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
   })
 
   const selectedEdge = selected ? undefined : edges.find((e) => e.selected)
+  const connect = (c: Connection | { source: string; target: string }) =>
+    setEdges((es) => [...es, edge(c.source, c.target, 'sourceHandle' in c ? c.sourceHandle : null, 'targetHandle' in c ? c.targetHandle : null)])
+  const targets = selected?.type === 'sys' ? nodes.filter((n) => isValidConnection(edge(selected.id, n.id))) : []
+  const select = (id: string) => {
+    setNodes((ns) => ns.map((n) => ({ ...n, selected: n.id === id })))
+    setEdges((es) => es.map((e) => ({ ...e, selected: false })))
+    openTab('Component')
+  }
+  // openTab shows a tab of the settings. On a phone they open under the canvas.
+  const openTab = (next: (typeof tabs)[number]) => {
+    setTab(next)
+    setSheet('panel')
+  }
   const setEdgeLatency = (ms: number) =>
     setEdges((es) => es.map((e) => e.id === selectedEdge?.id ? { ...e, data: { ...e.data, latencyMs: ms || undefined } } : e))
   // setGroupLatency writes latency onto every connection with exactly one end inside the selected group box.
@@ -546,75 +580,52 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
 
   const edgeIndex = useMemo(() => new Map(edges.map((e, i) => [e.id, i])), [edges])
   const liveCtx = useMemo(() => ({ state: live, edgeIndex, highlight }), [live, edgeIndex, highlight])
+  const tightest = useMemo(() => tightestOf(graph.nodes, live), [graph, live])
+
+  useKeepInView(compact, sheet, tall, tab === 'Component' ? selected?.id : undefined)
+
+  const start = (s: Scenario, c?: Challenge) => {
+    loadDesign(c?.link ? s.build(catalog) : buildToFit(s, catalog))
+    setSheet(null)
+    setOpened((was) => was && s)
+    if (c) {
+      setChallenge(c)
+      setTab('Load test')
+    } else flash(s.blurb)
+  }
+  const starts: MenuOption[] = [
+    ...(shared ? [{ label: 'Open my draft', href: SYSTEM_DESIGN_PATH }] : []),
+    { label: 'Examples', items: scenarios.map((s) => ({ label: s.name, onClick: () => start(s) })) },
+    { label: 'Challenges', items: offered.map((c) => ({ label: c.name, onClick: () => start(c, c), endContent: passed.has(c.id) ? 'Passed' : undefined })) },
+  ]
+  const empty = nodes.length === 0
+  const file: MenuOption[] = [
+    { label: 'Export a report', description: 'To read or print', onClick: () => void exportAs('report'), isDisabled: empty },
+    { label: 'Export an image', description: 'PNG', onClick: () => void exportAs('image'), isDisabled: empty },
+    { label: 'Export the design file', description: 'JSON', onClick: () => void exportAs('file'), isDisabled: empty },
+    { label: 'Import a design file', onClick: () => importInput.current?.click() },
+    { type: 'divider' },
+    { label: 'Clear the canvas', onClick: clearCanvas, isDisabled: empty, variant: 'destructive' },
+  ]
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <h1 className="wordmark"><a className="wordmark__home" href="/" aria-label="Headroom home">Headroom</a></h1>
-        <p className="tagline">{savedName ? `${savedName} · Save a copy to keep edits.` :
-          example ? 'Save a copy or share a link to keep changes to this example.' :
-            shared ? 'Shared design · Your edits are kept in this page’s link.' : 'System Design'}</p>
-        <div className="topbar__actions">
-          <button className="btn" aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`} onClick={onToggleTheme}>
-            {theme === 'light' ? 'Dark' : 'Light'}
-          </button>
-          <a className="btn" href={APPLICATION_DESIGN_PATH}>Application Design</a>
-          {shared && <a className="btn" href={SYSTEM_DESIGN_PATH}>Open my draft</a>}
-          <label className="scenario">
-            <span className="visually-hidden">Start from an example</span>
-            <select
-              value=""
-              onChange={(e) => {
-                const c = offered.find((x) => `challenge:${x.id}` === e.target.value)
-                const s = c ?? scenarios.find((scenario) => scenario.id === e.target.value)
-                if (!s) return
-                loadDesign(s.build(catalog))
-                if (c) {
-                  setChallenge(c)
-                  setTab('Load test')
-                } else flash(s.blurb)
-              }}
-            >
-              <option value="" disabled>Start from an example…</option>
-              <optgroup label="Examples">
-                {scenarios.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </optgroup>
-              <optgroup label="Challenges">
-                {offered.map((c) => (
-                  <option key={c.id} value={`challenge:${c.id}`}>{passed.has(c.id) ? '✓ ' : ''}{c.name}</option>
-                ))}
-              </optgroup>
-            </select>
-          </label>
-          <button type="button" className="btn" title="Undo (Ctrl+Z)" onClick={undo} disabled={!canUndo}>Undo</button>
-          <button type="button" className="btn" title="Redo (Ctrl+Shift+Z)" onClick={redo} disabled={!canRedo}>Redo</button>
-          <button type="button" className="btn" onClick={clearCanvas} disabled={nodes.length === 0}>Clear all</button>
-          <label className="scenario">
-            <span className="visually-hidden">Export</span>
-            <select value="" disabled={nodes.length === 0} onChange={(e) => void exportAs(e.target.value)}>
-              <option value="" disabled>Export…</option>
-              <option value="report">Report to read or print</option>
-              <option value="image">Image (PNG)</option>
-              <option value="file">Design file (JSON)</option>
-            </select>
-          </label>
-          <label className="btn">
-            Import
-            <input type="file" accept=".json,application/json" className="visually-hidden" onChange={(e) => {
-              void importFile(e.target.files?.[0])
-              e.target.value = ''
-            }} />
-          </label>
-          <button className="btn" onClick={() => void copyLink(shareLink(), 'Share link')}>Copy share link</button>
-          <DesignLibrary suggestedName={savedName ?? example?.name} getSnapshot={() => snapshot} />
-        </div>
-      </header>
+    <div className="app" data-paused={!running} data-sheet={sheet} data-tall={tall}>
+      <EditorBar workspace="system" theme={theme} onToggleTheme={onToggleTheme} history={{ canUndo, canRedo, undo, redo }}
+        status={savedName ? { title: savedName, note: 'Save a copy to keep your edits.' } :
+          opened ? { title: opened.name, note: 'Save a copy to keep your changes.' } :
+            shared ? { title: 'Shared design', note: 'Your edits are kept in this page’s link.' } : undefined}
+        starts={starts} file={file} onShare={() => void copyLink(shareLink(), 'Share link')}
+        library={<DesignLibrary suggestedName={savedName ?? opened?.name} getSnapshot={() => snapshot} />} />
+      <input ref={importInput} type="file" accept=".json,application/json" hidden aria-label="Import a design file" onChange={(e) => {
+        void importFile(e.target.files?.[0])
+        e.target.value = ''
+      }} />
 
-      <Palette items={items} catalog={catalog} onAdd={(it) => addNode(it)} />
+      <Palette items={items} catalog={catalog} onAdd={(it) => addNode(it)}>
+        <SheetBar title="Add a component" tall={tall} setTall={setTall} onClose={() => setSheet(null)} />
+      </Palette>
 
-      <main className="canvas" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+      <main className="canvas" ref={canvas} onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
         <LiveContext.Provider value={liveCtx}>
           <ReactFlow<SysNodeT, Edge>
             nodes={nodes}
@@ -623,14 +634,15 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
             edgeTypes={edgeTypes}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
-            onNodeClick={() => setTab('Component')}
-            onEdgeClick={() => setTab('Component')}
+            onNodeClick={() => openTab('Component')}
+            onEdgeClick={() => openTab('Component')}
+            onPaneClick={() => { if (sheet === 'add' || tab === 'Component') setSheet(null) }}
             onNodeDragStart={onNodeDragStart}
             onNodeDrag={onNodeDrag}
             onNodeDragStop={() => (carried.current = null)}
             elevateNodesOnSelect={false}
             onDelete={({ nodes, edges }) => cleanupTopology(nodes, edges)}
-            onConnect={(c) => setEdges((es) => [...es, edge(c.source, c.target, c.sourceHandle, c.targetHandle)])}
+            onConnect={connect}
             onReconnectStart={(_event, old) => { reconnecting.current = old.id }}
             onReconnect={(old, c) => {
               const replacement = edge(c.source, c.target, c.sourceHandle, c.targetHandle)
@@ -646,24 +658,24 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
             isValidConnection={(c) => isValidConnection(c, reconnecting.current) ?? false}
             deleteKeyCode={['Backspace', 'Delete']}
             fitView
-            fitViewOptions={{ padding: '8%' }}
+            fitViewOptions={{ padding: '6%' }}
             minZoom={0.2}
             proOptions={{ hideAttribution: true }}
           >
-            <Background variant={BackgroundVariant.Lines} gap={24} className="grid" />
-            <Background variant={BackgroundVariant.Lines} gap={120} id="major" className="grid grid--major" />
+            <Background variant={BackgroundVariant.Lines} gap={96} className="grid" />
             <Controls showInteractive={false} />
           </ReactFlow>
         </LiveContext.Provider>
+        <button type="button" className="fit-view" aria-label="Fit the design to the screen" onClick={() => void fitView({ padding: '6%', duration: 200 })}><Icon name="fit" /></button>
         {challenge && (
           <div className="challenge" role="note">
             <div>
-              <strong>{passed.has(challenge.id) ? '✓ ' : ''}{challenge.link ? 'Shared challenge' : 'Challenge'}: {challenge.name}</strong>
+              <strong>{challenge.link ? 'Shared challenge' : 'Challenge'}{passed.has(challenge.id) ? ' (passed)' : ''}: {challenge.name}</strong>
               <p>{challenge.blurb} Change the design, then run the load test in the Load test tab.</p>
               {blocked && <p className="challenge__issue" role="status">Can't pass yet. {blocked}</p>}
               {challenge.link && <button className="btn btn--quiet" onClick={() => void copyLink(location.origin + challengeLink(challenge.link!), 'Challenge link')}>Copy challenge link</button>}
             </div>
-            <button className="btn btn--quiet" onClick={() => setChallenge(undefined)} aria-label="Dismiss challenge">×</button>
+            <button className="btn btn--icon btn--bare" onClick={() => setChallenge(undefined)} aria-label="Dismiss challenge"><Icon name="close" size={16} /></button>
           </div>
         )}
         {notice && (
@@ -672,15 +684,16 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
               <strong>There's a problem with this link</strong>
               <p>{notice}</p>
             </div>
-            <button className="btn btn--quiet" onClick={() => setNotice(undefined)} aria-label="Dismiss message">×</button>
+            <button className="btn btn--icon btn--bare" onClick={() => setNotice(undefined)} aria-label="Dismiss message"><Icon name="close" size={16} /></button>
           </div>
         )}
-        {nodes.length === 0 && <p className="canvas__empty">Add a component from the palette to start.</p>}
+        {nodes.length === 0 && <p className="canvas__empty">{compact ? 'Tap Add to place your first component, or pick an example from the menu.' : 'Click a component on the left to place it, or start from Examples.'}</p>}
         {simError && <div className="canvas__error" role="alert">{simError}</div>}
         {toast && <div className="toast" role="status">{toast}</div>}
       </main>
 
       <aside className="panel">
+        <SheetBar title={tab} tall={tall} setTall={setTall} onClose={() => setSheet(null)} />
         <div className="tabs" role="tablist">
           {tabs.map((t) => (
             <button key={t} role="tab" id={`tab-${tabID(t)}`} aria-selected={tab === t} aria-controls={`pane-${tabID(t)}`} onClick={() => setTab(t)}>
@@ -691,6 +704,8 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
         <div role="tabpanel" id="pane-component" aria-labelledby="tab-component" hidden={tab !== 'Component'}>
           <Inspector node={selected} edge={selectedEdge} live={selected ? live?.nodes[selected.id] : undefined} catalog={catalog}
             time={live?.time} labelOf={labelOf} onHighlight={setHighlight}
+            links={edges.filter((e) => e.source === selected?.id)} targets={targets}
+            onConnect={(target) => selected && connect({ source: selected.id, target })} onDisconnect={(e) => cleanupTopology([], [e])}
             onChange={patchSelected} onDelete={deleteSelected} onEdgeLatency={setEdgeLatency} onGroupLatency={setGroupLatency} />
         </div>
         <section role="tabpanel" id="pane-traffic" aria-labelledby="tab-traffic" hidden={tab !== 'Traffic'}>
@@ -750,7 +765,17 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
         slo={slo}
         chaos={chaos}
         setChaos={setChaos}
+        tightest={tightest && { label: labelOf(tightest.id), util: tightest.util }}
+        onTightest={() => tightest && select(tightest.id)}
       />
+
+      <Dock items={[
+        { label: 'Add', icon: 'add', open: sheet === 'add', onClick: () => setSheet(sheet === 'add' ? null : 'add') },
+        ...tabs.map((t) => {
+          const open = sheet === 'panel' && tab === t
+          return { label: t, icon: tabIcons[t], open, onClick: () => open ? setSheet(null) : openTab(t) }
+        }),
+      ]} />
     </div>
   )
 }

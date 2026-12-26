@@ -1,0 +1,219 @@
+/* Home page. The bridge is the one loud thing on it; everything else stays plain. */
+.home {
+  --page: min(1200px, 100vw - 2.5rem);
+  min-height: 100dvh;
+  overflow-x: clip;
+  background: var(--blueprint);
+  font-size: 1.07rem;
+  line-height: 1.5;
+}
+.home :where(h1, h2, h3, p, ul, dl, dd) { margin: 0; padding: 0; }
+.home :where(ul) { list-style: none; }
+.home__bar, .hero, .home__section, .home__footer, .bridge__controls, .bridge__verdict { width: var(--page); margin-inline: auto; }
+
+.home__bar { display: flex; align-items: center; gap: 2rem; min-height: 72px; }
+.home__bar nav, .home__footer nav { display: flex; gap: 1.4rem; }
+.home__bar nav a, .home__footer nav a { padding-block: 0.4rem; color: var(--line-dim); font-weight: 600; text-decoration: none; }
+.home__bar nav a:hover, .home__footer nav a:hover { color: var(--line); text-decoration: underline; text-underline-offset: 4px; }
+.home__account { display: flex; align-items: center; gap: 0.4rem; margin-left: auto; }
+.home .wordmark { font-size: 1.45rem; }
+.btn--large { min-height: 48px; padding-inline: 1.25rem; font-size: 1.1rem; }
+
+.hero { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr); align-items: end; gap: 1.5rem 3.5rem; padding-top: clamp(1.25rem, 5vh, 3.25rem); }
+.hero h1 { max-width: 13ch; font-size: clamp(2.7rem, 6.1vw, 5.1rem); font-weight: 850; line-height: 0.98; letter-spacing: -0.035em; text-wrap: balance; }
+.hero__intro { display: grid; gap: 1.3rem; padding-bottom: 0.5rem; }
+.hero__intro p { font-size: 1.25rem; line-height: 1.4; }
+.hero__actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+
+:root[data-theme='light'] .home { --ink-raised: #cddcea; } /* the page is darker than a panel, so its buttons are too */
+
+/* The bridge: a deck across the whole page, with a truck in each bay beneath it. */
+.bridge { --clear: clamp(150px, 23vh, 220px); --deck: 92px; --over: 44px; --base: 50px; --steel: #1b426f; --rail: #2d5585; margin-top: 0.4rem; }
+:root[data-theme='light'] .bridge { --steel: #0d2c50; --rail: #0d2c50; }
+.bridge__scene {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: var(--over) max(0px, 50vw - 600px) 0;
+  background: linear-gradient(var(--road), var(--road)) 0 calc(var(--over) + var(--deck) + var(--clear) + var(--base) - 8px) / 100% 30px no-repeat;
+}
+.bridge__scene::before { /* the deck */
+  content: '';
+  position: absolute;
+  inset: var(--over) 0 auto;
+  z-index: 1;
+  height: var(--deck);
+  border-top: 5px solid var(--rail);
+  background: var(--steel);
+}
+.bay { position: relative; display: grid; grid-template-rows: var(--deck) auto auto; align-content: start; justify-items: center; }
+.bay + .bay::before { /* a pier between bays */
+  content: '';
+  position: absolute;
+  top: var(--deck);
+  left: -7px;
+  width: 14px;
+  height: calc(var(--clear) + var(--base) - 6px);
+  background: var(--steel);
+}
+.bay__sign {
+  position: relative;
+  z-index: 2;
+  align-self: center;
+  display: grid;
+  width: min(150px, 88%);
+  padding: 0.3rem 0.4rem;
+  border: 2px solid var(--sign-ink);
+  border-radius: 7px;
+  outline: 3px solid var(--sign);
+  background: var(--sign);
+  color: var(--sign-ink);
+  --sign: #f4f8fc;
+  --sign-ink: #0d2c50;
+  text-align: center;
+  line-height: 1.1;
+  transition: background-color 0.25s, outline-color 0.25s;
+}
+.bay__sign strong { font-size: 1.75rem; font-weight: 850; letter-spacing: -0.03em; }
+.bay__sign span { font-size: 0.85rem; font-weight: 600; }
+.bay--strain .bay__sign { --sign: #ffc629; --sign-ink: #231a00; }
+.bay--over .bay__sign { --sign: #d8321f; --sign-ink: #ffffff; }
+
+.bay__way { position: relative; width: min(172px, 78%); height: calc(var(--clear) + var(--base)); }
+.bay__load, .bay__gap, .bay__truck { position: absolute; }
+.bay__load { /* stacked on the truck, up to the deck when full */
+  inset: auto 5px var(--base);
+  height: max(6px, calc(var(--load) * var(--clear)));
+  border-radius: 3px 3px 0 0;
+  background: repeating-linear-gradient(to top, var(--cargo) 0 20px, var(--blueprint) 20px 22px);
+  --cargo: var(--line-dim);
+  transition: height 0.35s cubic-bezier(0.3, 0.7, 0.3, 1);
+  animation: load-up 0.9s cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+.bay--strain .bay__load { --cargo: var(--strain-fill); }
+.bay--over .bay__load { /* too tall: it shows above the deck */
+  height: calc(var(--clear) + var(--deck) + var(--over) - 10px);
+  background: repeating-linear-gradient(-45deg, #dc3a2a 0 14px, #ffffff 14px 24px);
+}
+@keyframes load-up { from { height: 0; } }
+.bay__gap { /* the headroom itself, measured the way a sign does */
+  inset: 4px auto calc(var(--base) + max(6px, var(--load) * var(--clear)) + 4px) 50%;
+  width: 14px;
+  margin-left: -7px;
+  background: linear-gradient(var(--line), var(--line)) center / 2px 100% no-repeat;
+  color: var(--line);
+  transition: bottom 0.35s cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+.bay__gap::before, .bay__gap::after { content: ''; position: absolute; inset: 0 0 auto; height: min(10px, 40%); background: currentColor; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.bay__gap::after { inset: auto 0 0; transform: scaleY(-1); }
+.bay--tight .bay__gap { display: none; }
+.bay__truck { /* seen from behind: tailgate, bumper, wheels */
+  inset: auto 0 0;
+  display: grid;
+  place-items: center;
+  height: calc(var(--base) - 9px);
+  margin-bottom: 9px;
+  border-radius: 4px;
+  background: var(--truck);
+  --truck: #d5e0ec;
+}
+:root[data-theme='light'] .bay__truck { --truck: #2c4767; }
+.bay__truck::before, .bay__truck::after { content: ''; position: absolute; bottom: -9px; width: 22px; height: 12px; border-radius: 0 0 4px 4px; background: #06172c; }
+.bay__truck::before { left: 12px; }
+.bay__truck::after { right: 12px; }
+.bay__name { padding: 2rem 0.3rem 0; font-weight: 700; line-height: 1.2; text-align: center; }
+
+.bridge__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.9rem 2.4rem; margin-top: 1.6rem; }
+.bridge__traffic { flex: 1 1 380px; display: flex; align-items: center; gap: 0.9rem; font-weight: 700; }
+.bridge__traffic input { flex: 1; min-width: 0; }
+.bridge__traffic input::-webkit-slider-thumb { border-color: var(--blueprint); }
+.bridge__traffic output { min-width: 6.4rem; }
+.bridge__servers { display: flex; align-items: center; gap: 0.5rem; font-weight: 700; }
+.bridge__servers span { margin-right: 0.3rem; }
+.bridge__servers output { min-width: 1.5rem; text-align: center; }
+.bridge__result { display: flex; gap: 1.8rem; }
+.bridge__result dt { color: var(--line-dim); font-size: 0.9rem; line-height: 1.2; }
+.bridge__result dd { min-width: 3.2rem; font-size: 1.25rem; font-weight: 800; line-height: 1.2; }
+.bridge__result div:first-child dd { min-width: 7rem; }
+.bridge__failing dd { color: var(--over); }
+.bridge__verdict { margin-top: 1rem; font-size: 1.15rem; }
+.bridge__verdict span { font-weight: 700; }
+.bridge__verdict a { color: inherit; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--line-dim); }
+.bridge__verdict a:hover { text-decoration-color: currentColor; }
+
+/* Sections */
+.home__section { padding-top: clamp(4rem, 9vw, 6.5rem); scroll-margin-top: -1.5rem; }
+.home__section h2 { font-size: clamp(1.7rem, 3.2vw, 2.4rem); font-weight: 800; line-height: 1.1; letter-spacing: -0.025em; }
+.home__section h3 { font-size: 1.25rem; font-weight: 750; line-height: 1.25; }
+.home__note { margin-top: 0.5rem; color: var(--line-dim); }
+
+.places { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; margin-top: 1.6rem; }
+.place { color: inherit; text-decoration: none; }
+.place img { display: block; width: 100%; height: auto; margin-bottom: 1rem; border: 1px solid var(--grid-major); border-radius: 8px; }
+.place:hover img { border-color: var(--line); }
+.place:hover h3 { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.place p { max-width: 46ch; margin-top: 0.3rem; color: var(--line-dim); }
+
+.features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.4rem 2.6rem; margin-top: 1.8rem; }
+.features__icon { display: grid; place-items: center; width: 42px; height: 42px; margin-bottom: 0.8rem; border-radius: 6px; background: var(--role-route); color: var(--on-role); }
+.features p { margin-top: 0.3rem; color: var(--line-dim); }
+
+.examples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.8rem; margin-top: 1.5rem; }
+.examples a { display: grid; align-content: start; gap: 0.3rem; height: 100%; padding: 1rem 1.1rem 1.1rem; border: 1px solid var(--grid-major); border-radius: 6px; background: var(--node); color: inherit; text-decoration: none; }
+.examples a:hover { border-color: var(--line); }
+.examples strong { font-size: 1.15rem; line-height: 1.25; }
+.examples span { color: var(--line-dim); font-size: 1rem; line-height: 1.4; }
+
+/* A motorway gantry sign: blue in both themes. */
+.gantry { padding: clamp(1.4rem, 3.5vw, 2.6rem); border: 3px solid #f4f8fc; border-radius: 16px; outline: 6px solid #125296; outline-offset: 0; background: #125296; color: #ffffff; }
+.gantry .home__note { color: #dbe8f5; }
+.gantry ul { columns: 2; column-gap: 3rem; margin-top: 1.4rem; }
+.gantry li { break-inside: avoid; }
+.gantry a { display: block; padding: 0.6rem 0; color: inherit; text-decoration: none; }
+.gantry a:focus-visible { outline-color: #ffffff; }
+.gantry strong { display: block; font-size: 1.2rem; line-height: 1.25; }
+.gantry a:hover strong { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.gantry em { display: inline-block; margin-left: 0.6rem; padding: 0.05rem 0.45rem; border-radius: 3px; background: #ffffff; color: #125296; font-size: 0.85rem; font-style: normal; }
+.gantry span { color: #dbe8f5; font-size: 1rem; line-height: 1.35; }
+
+.home__footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.8rem 2rem; margin-top: clamp(3.5rem, 7vw, 5rem); padding-block: 1.5rem 2.2rem; border-top: 1px solid var(--grid-major); }
+
+@media (max-width: 900px) {
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .features, .examples { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .home__bar { min-height: 60px; }
+  .home__bar nav { display: none; }
+  .hero { padding-top: 0.9rem; gap: 0.9rem; }
+  .hero__intro { gap: 1rem; padding: 0; }
+  .hero__intro p { font-size: 1.12rem; }
+  .hero__actions .btn { flex: 1; padding-inline: 0.8rem; }
+  .bridge { --clear: 128px; --deck: 78px; --over: 34px; --base: 44px; }
+  .bay__sign strong { font-size: 1.45rem; }
+  .bay__sign span { font-size: 0.75rem; }
+  .bay__way { width: 80%; }
+  .bay + .bay::before { left: -4px; width: 8px; }
+  .bay__truck::before { left: 7px; width: 15px; }
+  .bay__truck::after { right: 7px; width: 15px; }
+  .bay__name { font-size: 0.95rem; }
+  .bridge__controls { gap: 0.8rem 1.2rem; margin-top: 1.2rem; }
+  .bridge__traffic { flex-basis: 100%; }
+  .bridge__traffic output { min-width: 5.6rem; text-align: right; }
+  .bridge__servers .btn--icon { width: 42px; min-height: 42px; }
+  .bridge__result { width: 100%; }
+  .places, .features, .examples { grid-template-columns: minmax(0, 1fr); }
+  .features { gap: 1.5rem; }
+  .features li { display: grid; grid-template-columns: 42px minmax(0, 1fr); column-gap: 1rem; }
+  .features__icon { grid-row: span 2; }
+  .gantry ul { columns: 1; }
+}
+@media (max-width: 360px) {
+  .home__bar { gap: 0.5rem; }
+  .home__bar .wordmark { font-size: 1.2rem; }
+  .bridge__traffic output { min-width: 0; }
+  .bridge__servers { gap: 0.3rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bay__load { animation: none; }
+}

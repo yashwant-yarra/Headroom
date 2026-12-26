@@ -174,6 +174,23 @@ export const edge = (source: string, target: string, sourceHandle?: string | nul
   sourceHandle: sourceHandle === 'bottom' ? 'bottom' : 'right',
   targetHandle: targetHandle === 'top' ? 'top' : 'left',
 })
+// freeSpot finds the place nearest to at where a new component covers none of the others.
+export function freeSpot(at: { x: number; y: number }, taken: { x: number; y: number }[]) {
+  const [w, h] = [188 + 24, 84 + 24] // a component and some room around it
+  const steps = Array.from({ length: 21 }, (_, i) => i - 10)
+  return steps.flatMap((dx) => steps.map((dy) => ({ x: at.x + dx * w / 4, y: at.y + dy * h / 3 })))
+    .sort((a, b) => Math.hypot(a.x - at.x, a.y - at.y) - Math.hypot(b.x - at.x, b.y - at.y))
+    .find((spot) => taken.every((t) => Math.abs(t.x - spot.x) >= w || Math.abs(t.y - spot.y) >= h)) ?? at
+}
+
+// upright turns a left-to-right layout into a top-to-bottom one, which fits a phone held upright.
+export function upright<N extends { position: { x: number; y: number } }, E extends object>({ nodes, edges }: { nodes: N[]; edges: E[] }) {
+  return {
+    nodes: nodes.map((n) => ({ ...n, position: { x: n.position.y * 1.55, y: n.position.x * 0.62 } })),
+    edges: edges.map((e) => ({ ...e, sourceHandle: 'bottom', targetHandle: 'top' })),
+  }
+}
+
 const edgeKey = ({ from, to }: Route) => JSON.stringify([from, to])
 
 // Rewrite route overrides alongside topology edits. A removed route falls back

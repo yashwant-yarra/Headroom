@@ -6,12 +6,11 @@ export async function canvasImage(viewport: HTMLElement, bounds: Rect): Promise<
   const width = Math.ceil(bounds.width + 80)
   const height = Math.ceil(bounds.height + 80)
   const { x, y, zoom } = getViewportForBounds(bounds, width, height, 1, 1, '40px')
-  // html-to-image drops the stylesheet colors of SVG children (edges, labels, arrowheads), so pin them inline while it runs.
+  // html-to-image drops the stylesheet rules of SVG children (edges, labels, arrowheads), so pin them inline while it runs.
   const svgParts = [...viewport.querySelectorAll<SVGElement>('svg *')].map((el) => {
-    const { stroke, fill } = getComputedStyle(el)
+    const { stroke, strokeWidth, fill, fontSize, fontWeight } = getComputedStyle(el)
     const saved = el.getAttribute('style')
-    el.style.stroke = stroke
-    el.style.fill = fill
+    Object.assign(el.style, { stroke, strokeWidth, fill, fontSize, fontWeight })
     return () => saved === null ? el.removeAttribute('style') : el.setAttribute('style', saved)
   })
   try {

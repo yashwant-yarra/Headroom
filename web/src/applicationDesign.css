@@ -1,109 +1,112 @@
-/* Application Design reuses System Design's layout, buttons, palette, panel and node styles (index.css).
-   This file only covers what flows add: step shapes, the canvas toolbar, edge labels and flow checks. */
+/* Application Design shares System Design's layout, controls, panels and canvas (index.css).
+   This file only covers what flows add: the shapes of steps, transitions and flow checks. */
 
-/* Canvas toolbar: floats over the drawing like System Design's toasts. */
-.flow-toolbar {
-  position: absolute;
-  z-index: 5;
-  inset: 0.75rem 0.75rem auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  pointer-events: none;
-}
-.flow-toolbar > * { pointer-events: auto; }
-.flow-toolbar__count { margin: 0; padding: 0.4rem 0.6rem; border: 1px solid var(--grid-major); border-radius: 3px; background: var(--ink); color: var(--line-dim); font-size: 0.85rem; }
-.flow-toolbar__issues { color: var(--strain); font-weight: 600; }
-.flow-toolbar__actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.flow-toolbar .btn:not(.btn--primary) { background: var(--ink); }
-
-.app--flow .react-flow__edge-path { stroke: var(--line-dim); stroke-width: 1.5; }
-.app--flow .react-flow__edge.selected .react-flow__edge-path { stroke: var(--line); stroke-dasharray: 5 4; }
-.app--flow .react-flow__edge-text { fill: var(--line); font-size: 11px; }
+.app--flow .react-flow__edge-path { stroke: var(--road); stroke-width: 4; transition: stroke 0.2s; }
+.app--flow .react-flow__edge.selected .react-flow__edge-path { stroke: var(--focus); }
+.app--flow .react-flow__edge-text { fill: var(--line); font-size: 14px; font-weight: 600; }
 .app--flow .react-flow__edge-textbg { fill: var(--blueprint); }
-.app--flow .palette__item:disabled { opacity: 0.5; cursor: default; }
 
-/* Steps: System Design's .sys node, plus a kind line and a route. */
-.application-node { display: grid; gap: 0.2rem; }
-.application-node__kind { position: relative; margin: 0; color: var(--line-dim); font-size: 0.75rem; }
-.application-node__route { position: relative; overflow: hidden; color: var(--line-dim); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
-.application-node[data-group='States and outcomes'] { background: var(--ink-raised); }
-.application-node[data-selected='true'] { outline: 1px dashed var(--line); outline-offset: 4px; }
-.application-step--active .application-node { outline: 2px solid var(--strain); outline-offset: 4px; }
-.application-step--issue .application-node:not([data-selected='true']) { outline: 1px dashed var(--strain); outline-offset: 4px; }
-/* Starting step: a tag like System Design's provider tag; the node's aria-label already says "(starting step)". */
-.application-step--entry .sys__head::after {
-  content: 'Start';
-  margin-left: auto;
-  flex: none;
-  padding: 0 0.25rem;
-  border: 1px solid var(--strain);
-  border-radius: 2px;
-  color: var(--strain);
-  font-size: 0.62rem;
-  font-weight: 650;
+.step {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 188px;
+  min-height: 84px;
+  padding: 0.5rem 0.7rem;
+  border: 1.5px solid var(--grid-major);
+  border-radius: 6px;
+  background: var(--node);
+  color: var(--line);
+  line-height: 1.25;
 }
-.application-node[data-kind='Decision'] .sys__head::after { margin-left: 0; }
+.step__text { display: grid; min-width: 0; }
+.step__title { font-weight: 700; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.step__kind, .step__route { overflow: hidden; color: var(--line-dim); font-size: 0.85rem; text-overflow: ellipsis; white-space: nowrap; }
+.step__route { color: var(--line); }
 
-/* Flowchart shapes: decisions are diamonds, endings are pills. */
-.application-node[data-kind='Decision'] {
+/* Endings are pills. */
+.step:is([data-kind='Outcome'], [data-kind='Success state'], [data-kind='Error state'], [data-kind='Confirmation']) { padding-inline: 1.3rem; border-radius: 999px; }
+
+/* Decisions are diamonds. */
+.step[data-kind='Decision'] {
   isolation: isolate;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.25rem;
   width: 152px;
   height: 152px;
-  align-content: center;
-  justify-items: center;
-  padding: 0 30px;
+  padding: 0 26px;
   border: 0;
   background: none;
-  overflow: visible;
   text-align: center;
 }
-.application-node[data-kind='Decision']::before {
+.step[data-kind='Decision']::before {
   content: '';
   position: absolute;
   inset: 14.65%; /* a square rotated 45° whose corners touch the box edges, where the handles sit */
   z-index: -1;
   transform: rotate(45deg);
-  border: 1.5px solid var(--line);
-  border-top: 3px solid var(--accent);
+  border: 1.5px solid var(--line-dim);
+  border-radius: 6px;
   background: var(--node);
 }
-.application-node[data-kind='Decision'] .sys__head { flex-direction: column; gap: 0.15rem; }
-.application-node[data-kind='Decision'] .sys__label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
-.application-node[data-kind='Decision'][data-selected='true'],
-.application-step--active .application-node[data-kind='Decision'],
-.application-step--issue .application-node[data-kind='Decision'] { outline: none; }
-.application-node[data-kind='Decision'][data-selected='true']::before { outline: 1px dashed var(--line); outline-offset: 4px; }
-.application-step--active .application-node[data-kind='Decision']::before { outline: 2px solid var(--strain); outline-offset: 4px; }
-.application-step--issue .application-node[data-kind='Decision']:not([data-selected='true'])::before { outline: 1px dashed var(--strain); outline-offset: 4px; }
+.step[data-kind='Decision'] .step__kind { display: none; } /* the shape says it, and so does the label for screen readers */
 
-.application-node:is([data-kind='Outcome'], [data-kind='Success state'], [data-kind='Error state'], [data-kind='Confirmation']) {
-  padding-inline: 1.1rem;
-  border: 1.5px solid var(--accent);
-  border-radius: 999px;
+/* Selected, being walked through, or in need of attention */
+.step:not([data-kind='Decision']), .step[data-kind='Decision']::before { outline: 0 solid transparent; outline-offset: 3px; }
+.step[data-selected='true']:not([data-kind='Decision']), .step[data-kind='Decision'][data-selected='true']::before { outline: 2px solid var(--focus); }
+.step--issue .step:not([data-kind='Decision'], [data-selected='true']), .step--issue .step[data-kind='Decision']:not([data-selected='true'])::before { outline: 2px dashed var(--strain-fill); }
+.step--active .step:not([data-kind='Decision']), .step--active .step[data-kind='Decision']::before { border-color: var(--line); outline: 4px solid var(--line); }
+.step--entry .step::after {
+  content: 'Start';
+  position: absolute;
+  top: 0;
+  left: 0.6rem;
+  transform: translateY(-60%);
+  padding: 0.05rem 0.4rem;
+  border-radius: 3px;
+  background: var(--line);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 700;
 }
 
-/* Panel extras */
+/* Seen from afar, only the name, larger */
+.step--far :is(.glyph, .step__kind, .step__route) { display: none; }
+.step--far .step__title { font-size: 1.32rem; letter-spacing: -0.02em; line-height: 1.12; }
+.step--far[data-kind='Decision'] { padding: 0 18px; }
+.step--far[data-kind='Decision'] .step__title { font-size: 1.1rem; }
+
+/* Bar and panel */
+.flow-bar p { margin: 0; }
+.flow-bar__count { color: var(--line-dim); }
+.flow-bar .linkish { margin-left: auto; }
+.linkish.flow-bar__issues { color: var(--strain); }
 .flow-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.flow-form { padding-top: 0.9rem; border-top: 1px solid var(--grid); }
-.flow-link { white-space: normal; text-align: left; }
-.flow-walk p { margin: 0 0 0.4rem; }
-.flow-walk__title { margin: 0 0 0.4rem; font-size: 1.05rem; font-stretch: 112%; }
+.flow-form { padding-top: 0.9rem; border-top: 1px solid var(--grid-major); }
+.flow-link { justify-content: flex-start; gap: 0.3rem; white-space: normal; text-align: left; font-weight: 400; }
+.flow-walk p { margin: 0 0 0.5rem; }
+.flow-walk__title { margin: 0 0 0.5rem; font-size: 1.45rem; font-weight: 800; line-height: 1.15; }
+.flow-walk + .btn--primary, .flow-walk ~ .btn--primary { min-height: 42px; font-size: 1.05rem; }
 .flow-issue {
   display: block;
   width: 100%;
-  margin: 0 0 0.5rem;
-  padding: 0.5rem 0.6rem;
-  border: 1px solid var(--grid-major);
-  border-radius: 3px;
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--strain-fill);
+  border-radius: 4px;
   background: none;
   color: var(--line);
-  font-size: 0.88rem;
+  font-weight: 500;
   text-align: left;
 }
 button.flow-issue { cursor: pointer; }
-button.flow-issue:hover { border-color: var(--strain); background: var(--ink-raised); }
+button.flow-issue:hover { background: var(--ink-raised); }
 .flow-boot { display: grid; justify-items: center; gap: 1rem; }
 .flow-boot p { margin: 0; }
+
+@media (max-width: 900px) {
+  .readouts.flow-bar { flex-flow: row wrap; align-items: center; gap: 0.4rem 0.6rem; }
+  .flow-bar__count { display: none; }
+}

@@ -3,7 +3,9 @@ import {
   accountError, accountsUnconfigured, MAX_DESIGN_NAME_LENGTH, MAX_SNAPSHOT_LENGTH, useAccountSession,
   type Accounts, type CloudAccount, type DesignPage,
 } from './accounts'
+import { Icon } from './icons'
 import { savedDesignURL } from './navigation'
+import { useCompact } from './useCompact'
 
 type LibraryButtonProps = {
   getSnapshot?: () => string
@@ -12,9 +14,12 @@ type LibraryButtonProps = {
 
 export function DesignLibrary(props: LibraryButtonProps) {
   const [open, setOpen] = useState(false)
+  const iconOnly = useCompact() && !!props.getSnapshot // in a workspace's bar on a phone
   return (
     <>
-      <button type="button" className="btn" onClick={() => setOpen(true)} aria-haspopup="dialog">My designs</button>
+      <button type="button" className={iconOnly ? 'btn btn--icon btn--bare' : 'btn'} onClick={() => setOpen(true)} aria-haspopup="dialog" aria-label="My designs">
+        {iconOnly ? <Icon name="folder" /> : 'My designs'}
+      </button>
       {open && <LibraryDialog {...props} onClose={() => setOpen(false)} />}
     </>
   )
@@ -48,7 +53,7 @@ function LibraryDialog({ onClose, ...props }: LibraryButtonProps & { onClose: ()
       onCancel={(event) => { event.preventDefault(); onClose() }}>
       <header className="design-library__header">
         <h2 id="design-library-title">My designs</h2>
-        <button type="button" className="btn" onClick={onClose}>Close</button>
+        <button type="button" className="btn btn--icon btn--bare" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
       </header>
       {session.status === 'loading' && <p role="status">Loading account settings…</p>}
       {session.status === 'unconfigured' && <p>{accountsUnconfigured}</p>}

@@ -6,15 +6,17 @@ Draw a system design, turn up the traffic, and watch where it breaks. Claude exp
 
 The home page opens two workspaces:
 
-![Headroom home page: an example run beside the headline, above links to System Design and Application Design](docs/homepage.jpg)
+![Headroom home page: four trucks under a bridge, showing how much headroom each component has at 750 requests a second](docs/homepage.jpg)
 
 - **System Design** is the simulator. The home page examples open a fresh canvas and leave your autosaved workspace intact.
 - **Application Design** maps the screens and steps of an app on a separate canvas. See [Application Design](#application-design).
 
+Both work on a phone: the canvas fills the screen, and components and settings open in a sheet under it.
+
 ## What you can do in System Design
 
 - **Build a design.** Drag users, CDNs, API gateways, load balancers, rate limiters, app servers, caches, queues, pub/sub topics, databases, search indexes, object storage and external APIs onto the canvas and connect them. Or pick AWS, Google Cloud and Azure services, which come with typical capacities and latencies. Search the palette to find one, and draw group boxes around regions or networks.
-- **Watch it under load.** Requests flow as particles. Each component fills like a gauge as it gets busier: amber under strain, red once it's overloaded and dropping requests.
+- **Watch it under load.** Connections are roads with traffic moving along them, and a gauge on the edge of each component fills as it gets busier: amber under strain, red once it's overloaded and dropping requests. The sign beside the traffic control shows how much headroom the busiest component has left. Press it to open that component.
 - **Mix request types.** In the Traffic tab, name the requests, set their relative weights and choose the connections each type uses at a branch. The Mixed reads and writes example sends 80% of traffic through a cache and 20% straight to the same database.
 - **Queue part of a request type.** Set its queueable share and choose any route overrides in the Traffic tab. The Checkout with queueable orders example sends 75% of orders through a queue and 25% to the workers directly.
 - **Break things on purpose.** Mark a component Degraded or Down and watch load balancers route around it, or set caller timeouts and retries and watch a retry storm build. Turn on autoscaling to see replicas arrive after a delay, add a circuit breaker to stop a retry storm, or let a cold cache warm up and watch the database take the hit. Limit how many requests a server holds at once, then slow its database down and watch the server fill up. Chaos mode takes random components down in the live preview.
@@ -23,12 +25,12 @@ The home page opens two workspaces:
 - **See where the time goes.** The live preview and each report split the average response time by component, into working and waiting in line, with time on the network as its own part.
 - **Set targets and compare.** Give the design targets for p99, failures and monthly cost, and each load test shows pass or fail. Pin a result as a baseline, change the design, and run again to see the difference on the same chart.
 - **Find the cheapest design.** Headroom tries different numbers of replicas, read replicas and shards, a cache in front of each database, autoscaling and queue sizes, and keeps the cheapest that meets your targets in your load test, with room for extra traffic. If nothing does, it says what is in the way.
-- **Take a challenge.** Pick one of ten from the examples menu, such as scaling the monolith to 2,000 req/s under $1,500 a month, riding out a slow database or clearing a rush of orders, and pass its load test. Users have to reach a database, whatever is going to fail has to stay in use, and components keep their standard capacity, latency and hit rate.
+- **Take a challenge.** Pick one of ten from the **Examples** menu, such as scaling the monolith to 2,000 req/s under $1,500 a month, riding out a slow database or clearing a rush of orders, and pass its load test. Users have to reach a database, whatever is going to fail has to stay in use, and components keep their standard capacity, latency and hit rate.
 - **Make a challenge.** Under **Make this a challenge** in the Load test tab, share a design with its load test and targets by link. Headroom first checks that the design misses its targets, and says whether its own search found an answer, or that the design is too large to search. The link holds the whole challenge, so nothing is stored on a server.
 - **Read the cost.** An estimated monthly cost sits next to latency (average and p99) and failure rate.
 - **Ask Claude or ChatGPT on your own plan.** Add Headroom as a connector once, then press Ask Claude or Ask ChatGPT. The assistant load-tests your design, tries a fix, and sends back a link that opens the fixed design.
 - **Or ask here with your own Anthropic API key.** Claude reads the design and the load-test report, names the bottleneck, and proposes concrete changes. Apply one and the test re-runs so you can see if it worked.
-- **Share it.** A design fits in a link. **Export** saves it as a report to read or print, with a picture, the latest load test, targets, settings and costs, as an image, or as a JSON file to import later. Your work also autosaves in the browser. Opening someone's link leaves that work alone: edits to a shared design are kept in the link itself, and **Open my draft** returns to yours. Undo with Ctrl+Z, redo with Ctrl+Shift+Z or Ctrl+Y, and duplicate the selected component with Ctrl+D. On a Mac, use Cmd instead of Ctrl.
+- **Share it.** A design fits in a link. The **File** menu exports it as a report to read or print, with a picture, the latest load test, targets, settings and costs, as an image, or as a JSON file to import later. Your work also autosaves in the browser. Opening someone's link leaves that work alone: edits to a shared design are kept in the link itself, and **Open my draft** returns to yours. Undo with Ctrl+Z, redo with Ctrl+Shift+Z or Ctrl+Y, and duplicate the selected component with Ctrl+D. On a Mac, use Cmd instead of Ctrl.
 
 ## Application Design
 

@@ -1,7 +1,7 @@
 // Run: node --test web/scripts/design.test.ts
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applyChanges, bypass, edge, exportJSON, importJSON, pack, toGraph, toNode, unpack } from '../src/design.ts'
+import { applyChanges, bypass, edge, exportJSON, freeSpot, importJSON, pack, toGraph, toNode, unpack } from '../src/design.ts'
 
 const catalog = { client: { kind: 'client' }, server: { kind: 'server' } } as any
 const design = {
@@ -78,4 +78,12 @@ test('deleting a component keeps the latency of the connections it joined', () =
   assert.deepEqual(without([link('app', 'db', 7), link('app', 'cache', 80), link('cache', 'db', 80)], 'cache'), [['app', 'db', 7]])
   // The total stays within what a share link accepts.
   assert.deepEqual(without([link('a', 'b', 9000), link('b', 'c', 9000)], 'b'), [['a', 'c', 10000]])
+})
+
+test('a new component takes the nearest place that covers nothing', () => {
+  assert.deepEqual(freeSpot({ x: 0, y: 0 }, []), { x: 0, y: 0 })
+  const taken = [{ x: 0, y: 0 }, { x: 0, y: 140 }, { x: 240, y: 0 }, { x: -240, y: 0 }]
+  const spot = freeSpot({ x: 0, y: 0 }, taken)
+  assert.ok(taken.every((t) => Math.abs(t.x - spot.x) >= 188 || Math.abs(t.y - spot.y) >= 84))
+  assert.ok(Math.hypot(spot.x, spot.y) < 260)
 })
