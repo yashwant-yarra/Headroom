@@ -1,7 +1,7 @@
 package engine
 
-// Catalog holds the default node for each kind. The browser reads it via WASM
-// so defaults live in one place.
+// Catalog holds the default node for each kind. The browser has a copy, web/src/catalog.json,
+// so that a design can be drawn before the engine has loaded. TestCatalogCopy keeps the two the same.
 var Catalog = map[Kind]Node{
 	Client:       {Kind: Client, Label: "Users", RPS: 200},
 	LoadBalancer: {Kind: LoadBalancer, Label: "Load Balancer", Capacity: 20000, Replicas: 1, LatencyMs: 1},

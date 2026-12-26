@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from 'react'
-import { DropdownMenu, type DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
-import { Icon, Mark, type IconName } from './icons'
+import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
+import type { DropdownMenu as DropdownMenuType, DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
+import { Icon, IconButton, Mark, type IconName } from './icons'
 import { APPLICATION_DESIGN_PATH, SYSTEM_DESIGN_PATH } from './navigation'
 import { useCompact } from './useCompact'
 
@@ -9,21 +9,30 @@ import { useCompact } from './useCompact'
 
 export type MenuOption = DropdownMenuOption
 
-export function Menu({ label, icon, items, align = 'end', placement = 'below', hot }: {
+type MenuProps = {
   label: string
-  icon?: IconName // shows only the symbol; the label names it
+  icon: IconName
+  named?: boolean // shows the label beside the symbol
   items: MenuOption[]
   align?: 'start' | 'end'
   placement?: 'below' | 'above'
   hot?: boolean
-}) {
+}
+
+export function Menu({ label, icon, named, items, align = 'end', placement = 'below', hot }: MenuProps) {
+  const [open, setOpen] = useState(false)
+  // The menu's own code is large, so its button shows first and the rest follows.
+  const [DropdownMenu, setDropdownMenu] = useState<typeof DropdownMenuType>()
+  const fetchMenu = () => import('@astryxdesign/core/DropdownMenu').then((m) => setDropdownMenu(() => m.DropdownMenu), () => setOpen(false))
+  useEffect(() => void fetchMenu(), [])
+  const button = (trigger: ComponentProps<'button'>) => (
+    named ? <button type="button" className="btn" {...trigger}><Icon name={icon} /> {label}</button>
+      : <IconButton icon={icon} label={label} look={hot ? 'hot' : 'bare'} {...trigger} />
+  )
+  if (!DropdownMenu) return button({ 'aria-haspopup': 'menu', 'aria-expanded': open, onClick: () => { setOpen(true); void fetchMenu() } })
   return (
     <DropdownMenu items={items} alignment={align} placement={placement} menuWidth={248} menuMaxHeight={560}
-      renderTrigger={(trigger) => (
-        <button type="button" className={`btn${icon ? ' btn--icon btn--bare' : ''}${hot ? ' btn--hot' : ''}`} aria-label={icon && label} title={icon && label} {...trigger}>
-          {icon ? <Icon name={icon} /> : <>{label} <Icon name="down" size={14} /></>}
-        </button>
-      )} />
+      isMenuOpen={open} onOpenChange={setOpen} renderTrigger={button} />
   )
 }
 
@@ -39,7 +48,8 @@ export function EditorBar({ workspace, status, history, starts, file, onShare, l
   onToggleTheme: () => void
 }) {
   const compact = useCompact()
-  const other = workspace === 'system' ? { label: 'Application Design', href: APPLICATION_DESIGN_PATH } : { label: 'System Design', href: SYSTEM_DESIGN_PATH }
+  const other = workspace === 'system' ? { label: 'Application Design', icon: 'flow' as const, href: APPLICATION_DESIGN_PATH } : { label: 'System Design', icon: 'servers' as const, href: SYSTEM_DESIGN_PATH }
+  const themeIcon = theme === 'light' ? 'moon' : 'sun'
   const themeLabel = `Switch to ${theme === 'light' ? 'dark' : 'light'} theme`
   return (
     <header className="topbar">
@@ -53,8 +63,8 @@ export function EditorBar({ workspace, status, history, starts, file, onShare, l
       {status && <p className="tagline">{status.title && <strong>{status.title}</strong>} {status.note}</p>}
       <div className="topbar__actions">
         <div className="topbar__pair">
-          <button type="button" className="btn btn--icon btn--bare" title="Undo (Ctrl+Z)" aria-label="Undo" onClick={history.undo} disabled={!history.canUndo}><Icon name="undo" /></button>
-          <button type="button" className="btn btn--icon btn--bare" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" onClick={history.redo} disabled={!history.canRedo}><Icon name="redo" /></button>
+          <IconButton icon="undo" label="Undo" title="Undo (Ctrl+Z)" onClick={history.undo} disabled={!history.canUndo} />
+          <IconButton icon="redo" label="Redo" title="Redo (Ctrl+Shift+Z)" onClick={history.redo} disabled={!history.canRedo} />
         </div>
         {compact ? (
           <>
@@ -62,25 +72,23 @@ export function EditorBar({ workspace, status, history, starts, file, onShare, l
             <Menu label="Menu" icon="more" items={[
               ...starts,
               { type: 'divider' },
-              ...(onShare ? [{ label: 'Copy share link', onClick: onShare }] : []),
+              ...(onShare ? [{ label: 'Copy share link', icon: <Icon name="link" />, onClick: onShare }] : []),
               ...file,
               { type: 'divider' },
-              { label: other.label, href: other.href },
-              { label: themeLabel, onClick: onToggleTheme },
+              { label: other.label, icon: <Icon name={other.icon} />, href: other.href },
+              { label: themeLabel, icon: <Icon name={themeIcon} />, onClick: onToggleTheme },
             ]} />
           </>
         ) : (
           <>
             {starts.length === 1 && 'href' in starts[0] && starts[0].href
-              ? <a className="btn" href={starts[0].href}>{starts[0].label}</a>
-              : <Menu label="Examples" items={starts.flatMap((option): MenuOption[] => 'items' in option && option.items && 'label' in option
+              ? <a className="btn" href={starts[0].href}>{starts[0].icon as ReactNode} {starts[0].label}</a>
+              : <Menu label="Examples" icon="examples" named items={starts.flatMap((option): MenuOption[] => 'items' in option && option.items && 'label' in option
                 ? [{ type: 'section', title: String(option.label), items: option.items.filter((item) => 'label' in item) }] : [option])} />}
-            <Menu label="File" items={file} />
-            {onShare && <button type="button" className="btn" onClick={onShare}>Copy share link</button>}
+            <Menu label="File" icon="file" items={file} />
+            {onShare && <IconButton icon="link" label="Copy share link" onClick={onShare} />}
             {library}
-            <button type="button" className="btn btn--icon btn--bare" aria-label={themeLabel} title={themeLabel} onClick={onToggleTheme}>
-              <Icon name={theme === 'light' ? 'moon' : 'sun'} />
-            </button>
+            <IconButton icon={themeIcon} label={themeLabel} onClick={onToggleTheme} />
           </>
         )}
       </div>
@@ -101,8 +109,8 @@ export function SheetBar({ title, tall, setTall, onClose }: { title: string; tal
   return (
     <div className="sheet-bar">
       <h2>{title}</h2>
-      <button type="button" className="btn btn--icon btn--bare" aria-label={tall ? 'Show less' : 'Show more'} onClick={() => setTall(!tall)}><Icon name={tall ? 'down' : 'up'} /></button>
-      <button type="button" className="btn btn--icon btn--bare" aria-label={`Close ${title}`} onClick={onClose}><Icon name="close" /></button>
+      <IconButton icon={tall ? 'down' : 'up'} label={tall ? 'Show less' : 'Show more'} onClick={() => setTall(!tall)} />
+      <IconButton icon="close" label={`Close ${title}`} onClick={onClose} />
     </div>
   )
 }

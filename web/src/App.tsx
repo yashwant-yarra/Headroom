@@ -19,7 +19,7 @@ import { Dock, EditorBar, SheetBar, useSheet, type MenuOption } from './EditorBa
 import { inFullDetail, useKeepInView } from './canvasView'
 import { tightestOf } from './load'
 import { useCompact } from './useCompact'
-import { Icon, type IconName } from './icons'
+import { Icon, IconButton, type IconName } from './icons'
 import { applyChanges, bypass, edge, exportJSON, importJSON, pack, reaches, freeSpot, toGraph, toNode, unpack, updateRoutes, upright, type Design, type SysNode as SysNodeT } from './design'
 import { monthlyCost, testedUsage } from './cost'
 import { useSnapshotHistory } from './history'
@@ -38,7 +38,9 @@ import { Readouts, type Sample } from './Readouts'
 import { RequestMixPanel } from './RequestMixPanel'
 import { Palette, paletteItems, type Item } from './Palette'
 import { scenarios, type Scenario } from './scenarios'
-import { api, load, loadEngine, setDegraded, setRPS, step, type Catalog, type Change, type NodeParams, type Profile, type Report, type RequestType, type SimState } from './sim'
+import defaults from './catalog.json'
+import { load, loadEngine, setDegraded, setRPS, step } from './engine'
+import { api, type Catalog, type Change, type NodeParams, type Profile, type Report, type RequestType, type SimState } from './sim'
 import { SYSTEM_DESIGN_PATH, challengeLink, linkedChallenge, linkedDesign, sameShare, shareHash } from './navigation'
 import { unpackChallenge } from './sharedChallenge'
 import { FlowEdge, GroupBox, LiveContext, SysNode } from './SysNode'
@@ -101,14 +103,10 @@ function insideBox(g: SysNodeT, n: SysNodeT) {
   return n.type === 'grp' ? within(x, y) && within(x + nw, y + nh) : within(x + nw / 2, y + nh / 2)
 }
 
+const catalog = defaults as Catalog
+loadEngine().catch(() => {}) // starts the download now; the editor reports a failure
+
 export default function App(themeProps: ThemeProps) {
-  const [catalog, setCatalog] = useState<Catalog | null>(null)
-  const [failed, setFailed] = useState<string | null>(null)
-  useEffect(() => {
-    loadEngine().then(setCatalog, (e: Error) => setFailed(e.message))
-  }, [])
-  if (failed) return <div className="boot">The simulation engine didn't load: {failed} Reload the page to try again.</div>
-  if (!catalog) return <div className="boot">Loading the simulation engine…</div>
   return (
     <ReactFlowProvider>
       {savedDesignID ? <CloudDesign catalog={catalog} id={savedDesignID} {...themeProps} /> :
@@ -153,7 +151,7 @@ function CloudDesign({ catalog, id, ...themeProps }: { catalog: Catalog; id: str
         {session.status === 'failed' && (
           <section>
             <p role="alert">{session.message}</p>
-            <button type="button" className="btn" onClick={retry}>Retry</button>
+            <IconButton icon="reset" label="Retry" look="raised" onClick={retry} />
           </section>
         )}
         {current?.error && <p role="alert">{current.error}</p>}
@@ -185,6 +183,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
   const [running, setRunning] = useState(true)
   const [spikeLeft, setSpikeLeft] = useState(0)
   const [preview, setPreview] = useState<{ key: string; state: SimState; history: Sample[] } | null>(null)
+  const [engine, setEngine] = useState<{ ready: boolean; error?: string }>({ ready: false })
   const [simError, setSimError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [notice, setNotice] = useState(linkNotice)
@@ -212,10 +211,14 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
   const live = preview?.key === graphKey && !simError ? preview.state : null
   const history = preview?.key === graphKey && !simError ? preview.history : []
   const currentReport = report?.key === graphKey ? report.r : null
+  // The canvas works before the engine has loaded; only the live figures wait for it.
   useEffect(() => {
-    setSimError(hasComponents ? load(JSON.parse(graphKey)) : null)
-    setHighlight(null)
-  }, [graphKey, hasComponents])
+    loadEngine().then(() => setEngine({ ready: true }), (e: Error) => setEngine({ ready: false, error: e.message }))
+  }, [])
+  useEffect(() => {
+    if (engine.ready) setSimError(hasComponents ? load(JSON.parse(graphKey)) : null)
+  }, [engine.ready, graphKey, hasComponents])
+  useEffect(() => setHighlight(null), [graphKey])
 
   const runLoadTest = useCallback(async (profile: Profile, g = graph) => {
     const request = ++testRequest.current
@@ -234,7 +237,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
 
   const effectiveRps = spikeLeft > 0 ? rps * 3 : rps
   useEffect(() => {
-    if (!hasComponents || !running || simError) return
+    if (!engine.ready || !hasComponents || !running || simError) return
     const id = setInterval(() => {
       setRPS(effectiveRps)
       const s = step(TICK)
@@ -247,7 +250,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
       setSpikeLeft((n) => n > TICK + 1e-9 ? n - TICK : 0)
     }, TICK * 1000)
     return () => clearInterval(id)
-  }, [hasComponents, running, effectiveRps, simError, graphKey])
+  }, [engine.ready, hasComponents, running, effectiveRps, simError, graphKey])
 
   const design: Design = useMemo(() => ({ nodes, edges, rps, requestTypes, ...(hasSlo(slo) ? { slo } : {}) }), [nodes, edges, rps, requestTypes, slo])
   const snapshot = useMemo(() => pack(design), [design])
@@ -290,6 +293,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
   }
 
   const resetPreview = () => {
+    if (!engine.ready) return
     const error = load(graph)
     setSimError(error)
     setPreview(null)
@@ -460,7 +464,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
 
   // Chaos takes a random component down in the live preview only, never in the design, so it adds no undo steps.
   useEffect(() => {
-    if (!chaos || !running || simError) return
+    if (!engine.ready || !chaos || !running || simError) return
     const targets = graph.nodes.filter((n) => n.kind !== 'client')
     if (!targets.length) return
     const down = new Map<string, ReturnType<typeof setTimeout>>()
@@ -480,7 +484,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
       clearInterval(timer)
       for (const id of [...down.keys()]) restore(id)
     }
-  }, [chaos, running, simError, graphKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [engine.ready, chaos, running, simError, graphKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const labelOf = (id: string) => nodes.find((n) => n.id === id)?.data.label ?? id
 
@@ -594,18 +598,18 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
     } else flash(s.blurb)
   }
   const starts: MenuOption[] = [
-    ...(shared ? [{ label: 'Open my draft', href: SYSTEM_DESIGN_PATH }] : []),
-    { label: 'Examples', items: scenarios.map((s) => ({ label: s.name, onClick: () => start(s) })) },
-    { label: 'Challenges', items: offered.map((c) => ({ label: c.name, onClick: () => start(c, c), endContent: passed.has(c.id) ? 'Passed' : undefined })) },
+    ...(shared ? [{ label: 'Open my draft', icon: <Icon name="edit" />, href: SYSTEM_DESIGN_PATH }] : []),
+    { label: 'Examples', icon: <Icon name="examples" />, items: scenarios.map((s) => ({ label: s.name, onClick: () => start(s) })) },
+    { label: 'Challenges', icon: <Icon name="trophy" />, items: offered.map((c) => ({ label: c.name, onClick: () => start(c, c), endContent: passed.has(c.id) ? 'Passed' : undefined })) },
   ]
   const empty = nodes.length === 0
   const file: MenuOption[] = [
-    { label: 'Export a report', description: 'To read or print', onClick: () => void exportAs('report'), isDisabled: empty },
-    { label: 'Export an image', description: 'PNG', onClick: () => void exportAs('image'), isDisabled: empty },
-    { label: 'Export the design file', description: 'JSON', onClick: () => void exportAs('file'), isDisabled: empty },
-    { label: 'Import a design file', onClick: () => importInput.current?.click() },
+    { label: 'Export a report', icon: <Icon name="report" />, description: 'To read or print', onClick: () => void exportAs('report'), isDisabled: empty },
+    { label: 'Export an image', icon: <Icon name="image" />, description: 'PNG', onClick: () => void exportAs('image'), isDisabled: empty },
+    { label: 'Export the design file', icon: <Icon name="download" />, description: 'JSON', onClick: () => void exportAs('file'), isDisabled: empty },
+    { label: 'Import a design file', icon: <Icon name="upload" />, onClick: () => importInput.current?.click() },
     { type: 'divider' },
-    { label: 'Clear the canvas', onClick: clearCanvas, isDisabled: empty, variant: 'destructive' },
+    { label: 'Clear the canvas', icon: <Icon name="trash" />, onClick: clearCanvas, isDisabled: empty, variant: 'destructive' },
   ]
 
   return (
@@ -673,9 +677,9 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
               <strong>{challenge.link ? 'Shared challenge' : 'Challenge'}{passed.has(challenge.id) ? ' (passed)' : ''}: {challenge.name}</strong>
               <p>{challenge.blurb} Change the design, then run the load test in the Load test tab.</p>
               {blocked && <p className="challenge__issue" role="status">Can't pass yet. {blocked}</p>}
-              {challenge.link && <button className="btn btn--quiet" onClick={() => void copyLink(location.origin + challengeLink(challenge.link!), 'Challenge link')}>Copy challenge link</button>}
+              {challenge.link && <IconButton icon="link" label="Copy challenge link" onClick={() => void copyLink(location.origin + challengeLink(challenge.link!), 'Challenge link')} />}
             </div>
-            <button className="btn btn--icon btn--bare" onClick={() => setChallenge(undefined)} aria-label="Dismiss challenge"><Icon name="close" size={16} /></button>
+            <IconButton icon="close" size={16} label="Dismiss challenge" onClick={() => setChallenge(undefined)} />
           </div>
         )}
         {notice && (
@@ -684,11 +688,12 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
               <strong>There's a problem with this link</strong>
               <p>{notice}</p>
             </div>
-            <button className="btn btn--icon btn--bare" onClick={() => setNotice(undefined)} aria-label="Dismiss message"><Icon name="close" size={16} /></button>
+            <IconButton icon="close" size={16} label="Dismiss message" onClick={() => setNotice(undefined)} />
           </div>
         )}
         {nodes.length === 0 && <p className="canvas__empty">{compact ? 'Tap Add to place your first component, or pick an example from the menu.' : 'Click a component on the left to place it, or start from Examples.'}</p>}
         {simError && <div className="canvas__error" role="alert">{simError}</div>}
+        {engine.error && <div className="canvas__error" role="alert">The live preview didn't load ({engine.error}). Reload the page to try again.</div>}
         {toast && <div className="toast" role="status">{toast}</div>}
       </main>
 
@@ -752,6 +757,7 @@ function Editor({ catalog, initial, shared, linkNotice, example, savedName, init
 
       <Readouts
         state={live}
+        starting={!engine.ready && !engine.error}
         history={history}
         rps={rps}
         hasComponents={hasComponents}

@@ -3,6 +3,7 @@ import type { Edge } from '@xyflow/react'
 import { MAX_REQUEST_TYPES } from './design'
 import type { RequestMetrics, RequestStats, RequestType } from './sim'
 import { fmt, ms } from './format'
+import { IconButton } from './icons'
 
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 })
 
@@ -57,18 +58,18 @@ export function RequestMixPanel({ types, edges, rps, live, labelOf, onChange }: 
 
   return (
     <section className="inspector">
-      <label className="field">
-        Request type
-        <select value={current.id} onChange={(e) => setActiveID(e.target.value)}>
-          {types.map((req) => (
-            <option key={req.id} value={req.id}>{req.label || 'Unnamed request'} · {percent.format(req.weight / totalWeight)}</option>
-          ))}
-        </select>
-      </label>
-      <section className="plan__actions" aria-label="Manage request types">
-        <button className="btn" onClick={add} disabled={types.length >= MAX_REQUEST_TYPES}>Add request type</button>
-        <button className="btn btn--quiet" onClick={remove}>Remove type</button>
-      </section>
+      <div className="field-row">
+        <label className="field">
+          Request type
+          <select value={current.id} onChange={(e) => setActiveID(e.target.value)}>
+            {types.map((req) => (
+              <option key={req.id} value={req.id}>{req.label || 'Unnamed request'} · {percent.format(req.weight / totalWeight)}</option>
+            ))}
+          </select>
+        </label>
+        <IconButton icon="add" label="Add request type" onClick={add} disabled={types.length >= MAX_REQUEST_TYPES} />
+        <IconButton icon="trash" label="Remove type" onClick={remove} />
+      </div>
       <label className="field">
         Name
         <input value={current.label} maxLength={64} onChange={(e) => patch({ label: e.target.value })} />

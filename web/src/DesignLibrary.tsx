@@ -3,9 +3,8 @@ import {
   accountError, accountsUnconfigured, MAX_DESIGN_NAME_LENGTH, MAX_SNAPSHOT_LENGTH, useAccountSession,
   type Accounts, type CloudAccount, type DesignPage,
 } from './accounts'
-import { Icon } from './icons'
+import { Icon, IconButton } from './icons'
 import { savedDesignURL } from './navigation'
-import { useCompact } from './useCompact'
 
 type LibraryButtonProps = {
   getSnapshot?: () => string
@@ -14,12 +13,11 @@ type LibraryButtonProps = {
 
 export function DesignLibrary(props: LibraryButtonProps) {
   const [open, setOpen] = useState(false)
-  const iconOnly = useCompact() && !!props.getSnapshot // in a workspace's bar on a phone
   return (
     <>
-      <button type="button" className={iconOnly ? 'btn btn--icon btn--bare' : 'btn'} onClick={() => setOpen(true)} aria-haspopup="dialog" aria-label="My designs">
-        {iconOnly ? <Icon name="folder" /> : 'My designs'}
-      </button>
+      {props.getSnapshot // in a workspace's bar, among other symbols
+        ? <IconButton icon="folder" label="My designs" aria-haspopup="dialog" onClick={() => setOpen(true)} />
+        : <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setOpen(true)}><Icon name="folder" /> My designs</button>}
       {open && <LibraryDialog {...props} onClose={() => setOpen(false)} />}
     </>
   )
@@ -53,14 +51,14 @@ function LibraryDialog({ onClose, ...props }: LibraryButtonProps & { onClose: ()
       onCancel={(event) => { event.preventDefault(); onClose() }}>
       <header className="design-library__header">
         <h2 id="design-library-title">My designs</h2>
-        <button type="button" className="btn btn--icon btn--bare" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
+        <IconButton icon="close" label="Close" onClick={onClose} />
       </header>
       {session.status === 'loading' && <p role="status">Loading account settings…</p>}
       {session.status === 'unconfigured' && <p>{accountsUnconfigured}</p>}
       {session.status === 'failed' && (
         <section>
           <p role="alert">{session.message}</p>
-          <button type="button" className="btn" onClick={retry}>Retry</button>
+          <IconButton icon="reset" label="Retry" look="raised" onClick={retry} />
         </section>
       )}
       {session.status === 'ready' && (
@@ -183,7 +181,7 @@ function SavedDesigns({ account, service, getSnapshot, suggestedName }: LibraryB
     <section className="design-library__body">
       <section className="design-library__header">
         <p>{account.email || account.displayName || 'Signed in with Google'}</p>
-        <button type="button" className="btn" disabled={action !== null} onClick={() => void signOut()}>Sign out</button>
+        <IconButton icon="signOut" label="Sign out" disabled={action !== null} onClick={() => void signOut()} />
       </section>
       {getSnapshot && (
         <form className="design-library__form" onSubmit={(event) => void save(event)}>
@@ -191,9 +189,7 @@ function SavedDesigns({ account, service, getSnapshot, suggestedName }: LibraryB
             Design name
             <input maxLength={MAX_DESIGN_NAME_LENGTH} value={name} required onChange={(event) => setName(event.target.value)} />
           </label>
-          <button className="btn btn--primary" disabled={!name.trim() || action !== null}>
-            {action === 'saving' ? 'Saving…' : 'Save a copy'}
-          </button>
+          <IconButton type="submit" icon="save" label={action === 'saving' ? 'Saving…' : 'Save a copy'} look="primary" disabled={!name.trim() || action !== null} />
         </form>
       )}
       {notice && <p role="status">{notice}</p>}
@@ -201,7 +197,7 @@ function SavedDesigns({ account, service, getSnapshot, suggestedName }: LibraryB
       {listError ? (
         <section>
           <p role="alert" className="error">{listError}</p>
-          <button type="button" className="btn" onClick={reload}>Retry</button>
+          <IconButton icon="reset" label="Retry" look="raised" onClick={reload} />
         </section>
       ) : page === null ? (
         <p role="status">Loading your designs…</p>
@@ -211,24 +207,22 @@ function SavedDesigns({ account, service, getSnapshot, suggestedName }: LibraryB
             <ul className="design-library__list" aria-label="Saved designs">
               {page.designs.map((design) => (
                 <li key={design.id}>
-                  <a href={savedDesignURL(design.id, design.workspace)}>
-                    {design.name}{design.workspace === 'application' && <small className="design-library__workspace">Application Design</small>}
-                  </a>
-                  <time dateTime={design.createdAt.toISOString()}>{dateFormat.format(design.createdAt)}</time>
-                  <button type="button" className="btn" aria-label={`Delete ${design.name}`}
+                  <div className="design-library__design">
+                    <a href={savedDesignURL(design.id, design.workspace)}>
+                      {design.name}{design.workspace === 'application' && <small className="design-library__workspace">Application Design</small>}
+                    </a>
+                    <time dateTime={design.createdAt.toISOString()}>{dateFormat.format(design.createdAt)}</time>
+                  </div>
+                  <IconButton icon="trash" label={`Delete ${design.name}`}
                     aria-expanded={pendingDelete?.id === design.id} disabled={action !== null}
-                    onClick={() => { setError(''); setNotice(''); setPendingDelete(design) }}>
-                    Delete
-                  </button>
+                    onClick={() => { setError(''); setNotice(''); setPendingDelete(design) }} />
                   {pendingDelete?.id === design.id && (
                     <section className="design-library__confirm" aria-label="Confirm deletion">
                       <p>Permanently delete “{design.name}” from My designs?</p>
-                      <button type="button" className="btn" autoFocus disabled={action !== null}
-                        onClick={() => { setError(''); setPendingDelete(null) }}>Cancel</button>
-                      <button type="button" className="btn btn--hot" disabled={action !== null}
-                        onClick={() => void removeDesign()}>
-                        {action === 'deleting' ? 'Deleting…' : 'Delete permanently'}
-                      </button>
+                      <IconButton icon="close" label="Cancel" look="raised" autoFocus disabled={action !== null}
+                        onClick={() => { setError(''); setPendingDelete(null) }} />
+                      <IconButton icon="trash" label={action === 'deleting' ? 'Deleting…' : 'Delete permanently'} look="hot" disabled={action !== null}
+                        onClick={() => void removeDesign()} />
                     </section>
                   )}
                 </li>
@@ -236,7 +230,7 @@ function SavedDesigns({ account, service, getSnapshot, suggestedName }: LibraryB
             </ul>
           )}
           {page.next && <button type="button" className="btn" disabled={action !== null} onClick={() => void loadMore()}>
-            {action === 'loading-more' ? 'Loading…' : 'Load older designs'}
+            <Icon name="down" size={16} /> {action === 'loading-more' ? 'Loading…' : 'Load older designs'}
           </button>}
         </>
       ) : (

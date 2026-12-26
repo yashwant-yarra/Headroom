@@ -68,49 +68,6 @@ export type SimState = {
   time?: TimeSpent
 }
 
-declare global {
-  interface Window {
-    Go: new () => { importObject: WebAssembly.Imports; run(i: WebAssembly.Instance): Promise<void> }
-    simCatalog(): string
-    simLoad(graph: string): string | { error: string }
-    simSetRPS(rps: number): void
-    simSetDegraded(id: string, share: number): void
-    simStep(dt: number): string
-  }
-}
-
-let ready: Promise<Catalog> | null = null
-
-// loadEngine fetches wasm_exec.js + engine.wasm once and resolves with the node catalog.
-export function loadEngine() {
-  ready ??= new Promise<void>((resolve, reject) => {
-    const s = document.createElement('script')
-    s.src = '/wasm_exec.js'
-    s.onload = () => resolve()
-    s.onerror = () => reject(new Error('Could not load the simulation engine script.'))
-    document.head.appendChild(s)
-  }).then(async () => {
-    const go = new window.Go()
-    const { instance } = await WebAssembly.instantiateStreaming(fetch('/engine.wasm', { cache: 'no-cache' }), go.importObject) // revalidate so a deploy never pairs new UI with an old engine
-    void go.run(instance)
-    return JSON.parse(window.simCatalog())
-  })
-  return ready
-}
-
-export function load(g: Graph): string | null {
-  const r = window.simLoad(JSON.stringify(g))
-  return typeof r === 'string' ? null : r.error
-}
-
-export const setRPS = (rps: number) => window.simSetRPS(rps)
-export const setDegraded = (id: string, share: number) => window.simSetDegraded(id, share)
-
-export function step(dt: number): SimState | null {
-  const s = window.simStep(dt)
-  return s ? JSON.parse(s) : null
-}
-
 // The component is down unless lost (share of capacity) or slower (times longer per request) says it only struggles.
 export type Outage = { node: string; atS: number; forS: number; lost?: number; slower?: number }
 export type Profile = {

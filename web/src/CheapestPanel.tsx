@@ -1,4 +1,5 @@
 import { Fragment, useState } from 'react'
+import { Icon } from './icons'
 import { costOf, layouts, optionOf, settingText, sized, type Layout, type Plan } from './cheapest'
 import { api, type Catalog, type Profile } from './sim'
 import { checkSlo, type Slo } from './slo'
@@ -49,7 +50,7 @@ export function CheapestPanel({ layout, layoutKey, catalog, profile, slo, labelO
         <input type="number" min={0} max={300} value={spare} onChange={(e) => setSpare(Math.min(300, Math.max(0, Number(e.target.value) || 0)))} />
         <span className="field__hint">Real traffic goes higher than you plan for. With 0, the design only just copes.</span>
       </label>
-      <button className="btn" onClick={() => void search()} disabled={working || !profile}>{working ? 'Trying designs…' : 'Find the cheapest design'}</button>
+      <button className="btn" onClick={() => void search()} disabled={working || !profile}><Icon name="search" size={16} /> {working ? 'Trying designs…' : 'Find the cheapest design'}</button>
       {error && <p className="error" role="alert">{error}</p>}
       {found && found.key !== layoutKey && <p className="stale">You've changed the design since this search. Run it again.</p>}
       {found && found.key === layoutKey && (found.plan.met
@@ -99,7 +100,7 @@ function Found({ plan, options, profile, slo, spare, onUse }: {
         {settings.map((s) => <li key={s.node + s.field}>{settingText(s, option)}</li>)}
       </ul>
       <p className="field__hint">{plan.rushed ? `The design is large, so the search stopped after ${plan.tried} tries. Use this design and search again to look for more savings.` : `The best of ${plan.tried} designs it tried.`}</p>
-      <button className="btn btn--primary" onClick={() => onUse(next, profile)}>Use this design</button>
+      <button className="btn btn--primary" onClick={() => onUse(next, profile)}><Icon name="check" size={16} /> Use this design</button>
     </section>
   )
 }

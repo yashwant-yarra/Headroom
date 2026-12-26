@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Icon } from './icons'
 import { DurationInput } from './DurationInput'
 import type { Profile } from './sim'
 import { fmt } from './format'
@@ -94,9 +95,9 @@ function Recorded({ profile, onChange }: { profile: Profile; onChange: (patch: P
             {counted.map((c) => <option key={c.per} value={c.per}>{c.name}</option>)}
           </select>
         </label>
-        <label className="btn recorded__file">
-          Choose a file
-          <input type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" className="visually-hidden" onChange={(e) => {
+        <label className="btn btn--icon recorded__file" title="Choose a file">
+          <Icon name="upload" />
+          <input type="file" aria-label="Choose a file" accept=".csv,.tsv,.txt,text/csv,text/plain" className="visually-hidden" onChange={(e) => {
             void upload(e.target.files?.[0])
             e.target.value = ''
           }} />

@@ -72,10 +72,10 @@ export const SysNode = memo(function SysNode({ id, data, selected }: NodeProps<S
               title={replicas > Math.max(data.replicas ?? 1, 1) ? 'Autoscaled' : undefined}>×{replicas}</span>}
         </div>
         {isClient ? (
-          <div className="sys__load"><strong>{fmt(s?.out ?? 0)}</strong> <span>req/s sent</span></div>
+          <div className="sys__load"><strong>{s ? fmt(s.out) : '–'}</strong> <span>req/s sent</span></div>
         ) : (
           <>
-            <div className="sys__load"><strong>{Math.round(util * 100)}%</strong> <span>of {fmt(cap)} req/s</span></div>
+            <div className="sys__load"><strong>{s ? `${Math.round(util * 100)}%` : '–'}</strong> <span>of {fmt(cap)} req/s</span></div>
             <div className="sys__foot">{notes[0]}<span>{s ? ms(s.latencyMs) : ''}</span></div>
             {notes.slice(1).map((note, i) => <div key={i} className="sys__foot">{note}</div>)}
           </>

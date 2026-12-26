@@ -1,0 +1,108 @@
+{
+  "cache": {
+    "id": "",
+    "kind": "cache",
+    "label": "Cache",
+    "capacity": 10000,
+    "replicas": 1,
+    "latencyMs": 2,
+    "hitRate": 0.8
+  },
+  "cdn": {
+    "id": "",
+    "kind": "cdn",
+    "label": "CDN",
+    "capacity": 50000,
+    "replicas": 1,
+    "latencyMs": 10,
+    "hitRate": 0.9
+  },
+  "client": {
+    "id": "",
+    "kind": "client",
+    "label": "Users",
+    "rps": 200
+  },
+  "database": {
+    "id": "",
+    "kind": "database",
+    "label": "Database",
+    "capacity": 500,
+    "replicas": 1,
+    "latencyMs": 15
+  },
+  "external": {
+    "id": "",
+    "kind": "external",
+    "label": "External API",
+    "capacity": 100,
+    "replicas": 1,
+    "latencyMs": 250
+  },
+  "gateway": {
+    "id": "",
+    "kind": "gateway",
+    "label": "API Gateway",
+    "capacity": 5000,
+    "replicas": 1,
+    "latencyMs": 5
+  },
+  "loadbalancer": {
+    "id": "",
+    "kind": "loadbalancer",
+    "label": "Load Balancer",
+    "capacity": 20000,
+    "replicas": 1,
+    "latencyMs": 1
+  },
+  "pubsub": {
+    "id": "",
+    "kind": "pubsub",
+    "label": "Pub/Sub Topic",
+    "capacity": 5000,
+    "replicas": 1,
+    "latencyMs": 20,
+    "maxBacklog": 1000000
+  },
+  "queue": {
+    "id": "",
+    "kind": "queue",
+    "label": "Queue",
+    "capacity": 200,
+    "replicas": 1,
+    "latencyMs": 5,
+    "maxBacklog": 50000
+  },
+  "ratelimiter": {
+    "id": "",
+    "kind": "ratelimiter",
+    "label": "Rate Limiter",
+    "capacity": 1000,
+    "replicas": 1,
+    "latencyMs": 1
+  },
+  "search": {
+    "id": "",
+    "kind": "search",
+    "label": "Search Index",
+    "capacity": 800,
+    "replicas": 1,
+    "latencyMs": 30
+  },
+  "server": {
+    "id": "",
+    "kind": "server",
+    "label": "App Server",
+    "capacity": 300,
+    "replicas": 1,
+    "latencyMs": 20
+  },
+  "storage": {
+    "id": "",
+    "kind": "storage",
+    "label": "Object Storage",
+    "capacity": 3500,
+    "replicas": 1,
+    "latencyMs": 40
+  }
+}

@@ -21,9 +21,6 @@ func result(v any, err error) any {
 }
 
 func main() {
-	js.Global().Set("simCatalog", js.FuncOf(func(this js.Value, args []js.Value) any {
-		return result(engine.Catalog, nil)
-	}))
 	// simLoad(graphJSON) -> {error} on failure, "" on success. Keeps the old sim if the graph is invalid.
 	js.Global().Set("simLoad", js.FuncOf(func(this js.Value, args []js.Value) any {
 		var g engine.Graph

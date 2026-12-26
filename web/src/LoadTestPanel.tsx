@@ -1,4 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react'
+import { Icon, IconButton } from './icons'
 import { OutageFields } from './OutageFields'
 import { outageText } from './outages'
 import type { Outage, Profile, Report, RequestReport, RequestSummary } from './sim'
@@ -63,7 +64,7 @@ export function LoadTestPanel({ rps, canRun, report, running, error, onRun, labe
       </fieldset>
       <OutageFields outages={outages} onChange={setOutages} components={components} labelOf={labelOf} durationS={profile.durationS} />
       <button className="btn btn--primary" onClick={() => onRun(test)} disabled={running || !canRun || !ready}>
-        {running ? 'Running load test…' : 'Run load test'}
+        <Icon name="play" size={16} /> {running ? 'Running load test…' : 'Run load test'}
       </button>
       {error && <p className="error" role="alert">{error}</p>}
       {report && <Result report={report} labelOf={labelOf} onHighlight={onHighlight} checks={checks} cost={cost} baseline={baseline} onPin={onPin} onUnpin={onUnpin} />}
@@ -130,8 +131,8 @@ function Result({ report, labelOf, onHighlight, checks, cost, baseline, onPin, o
       {baseline && baseline.report !== report && <Compare before={baseline} after={{ report, cost }} />}
       <div className="result__actions">
         {baseline?.report === report ? <span className="field__hint">Pinned as the baseline. Change the design and run again to compare.</span> :
-          <button className="btn btn--quiet" onClick={onPin}>Pin as baseline</button>}
-        {baseline && <button className="btn btn--quiet" onClick={onUnpin}>Unpin baseline</button>}
+          <IconButton icon="pin" label="Pin as baseline" onClick={onPin} />}
+        {baseline && <IconButton icon="unpin" label="Unpin baseline" onClick={onUnpin} />}
       </div>
       {!!report.requestTypes?.length && (
         <section aria-label="Load test results by request type">

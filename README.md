@@ -30,13 +30,13 @@ Both work on a phone: the canvas fills the screen, and components and settings o
 - **Read the cost.** An estimated monthly cost sits next to latency (average and p99) and failure rate.
 - **Ask Claude or ChatGPT on your own plan.** Add Headroom as a connector once, then press Ask Claude or Ask ChatGPT. The assistant load-tests your design, tries a fix, and sends back a link that opens the fixed design.
 - **Or ask here with your own Anthropic API key.** Claude reads the design and the load-test report, names the bottleneck, and proposes concrete changes. Apply one and the test re-runs so you can see if it worked.
-- **Share it.** A design fits in a link. The **File** menu exports it as a report to read or print, with a picture, the latest load test, targets, settings and costs, as an image, or as a JSON file to import later. Your work also autosaves in the browser. Opening someone's link leaves that work alone: edits to a shared design are kept in the link itself, and **Open my draft** returns to yours. Undo with Ctrl+Z, redo with Ctrl+Shift+Z or Ctrl+Y, and duplicate the selected component with Ctrl+D. On a Mac, use Cmd instead of Ctrl.
+- **Share it.** A design fits in a link. The **File** menu (the page symbol) exports it as a report to read or print, with a picture, the latest load test, targets, settings and costs, as an image, or as a JSON file to import later. Your work also autosaves in the browser. Opening someone's link leaves that work alone: edits to a shared design are kept in the link itself, and **Open my draft** returns to yours. Undo with Ctrl+Z, redo with Ctrl+Shift+Z or Ctrl+Y, and duplicate the selected component with Ctrl+D. On a Mac, use Cmd instead of Ctrl.
 
 ## Application Design
 
 Map screens, authentication, logic, data and outcomes, and the ways users move between them.
 
-- **Build a flow.** Search the component palette, then click or drag a component to add it. Label transitions with user actions or branch results, and set the starting step. **Tidy** arranges the steps by their distance from the start.
+- **Build a flow.** Search the component palette, then click or drag a component to add it. Label transitions with user actions or branch results, and set the starting step. **Tidy** (the tree symbol) arranges the steps by their distance from the start.
 - **Walk through it.** Start a walkthrough and follow the flow one step at a time. The checkout example includes a payment failure and retry.
 - **Check it.** Flow checks point out steps that can't be reached, dead ends, and decisions with fewer than two branches.
 - **Take it with you.** Download the flow as a Markdown spec or as an image.
@@ -163,7 +163,7 @@ To deploy each change on its own, connect the repository under the service's **S
 2. Deploy the owner-only library rules and indexes with `firebase deploy --only firestore --project YOUR_FIREBASE_PROJECT`. Use a dedicated Firebase project, or merge these rules and index settings with those already deployed to a shared project.
 3. Set `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`, and `FIREBASE_APP_ID` on the Go server using the Firebase web app values. For local development put the values in a root `.env` file copied from `.env.example`, then run `make dev`. Already exported values take precedence. For Cloud Run set the values on the service and deploy the revision. These four values are published as client configuration. The browser uses the signed-in account and Firestore rules to access its saved copies.
 
-Open **My designs**, sign in with Google, and use **Save a copy** to store the current canvas under a name. Both workspaces autosave their drafts separately. My designs opens a saved copy in its original workspace. Use **Save a copy** to keep another version or **Delete** to remove one.
+Open **My designs**, sign in with Google, and use **Save a copy** to store the current canvas under a name. Both workspaces autosave their drafts separately. My designs opens a saved copy in its original workspace. Use **Save a copy** to keep another version or the dustbin to remove one.
 
 ## License
 

@@ -17,7 +17,7 @@ import { Dock, EditorBar, SheetBar, useSheet, type MenuOption } from './EditorBa
 import { inFullDetail, useFar, useKeepInView } from './canvasView'
 import { useCompact } from './useCompact'
 import { useSnapshotHistory } from './history'
-import { Icon } from './icons'
+import { Icon, IconButton } from './icons'
 import { APPLICATION_DESIGN_PATH } from './navigation'
 import { Plate } from './Plate'
 import './applicationDesign.css'
@@ -76,7 +76,7 @@ function SavedApplication({ id, ...props }: ThemeProps & { id: string }) {
         <div className="flow-row">
           <a className="btn" href={APPLICATION_DESIGN_PATH}>Open workspace</a>
           {(signedOut || current?.error) && <DesignLibrary />}
-          {session.status === 'failed' && <button className="btn" onClick={retry}>Retry</button>}
+          {session.status === 'failed' && <IconButton look="raised" icon="reset" label="Retry" onClick={retry} />}
         </div>
       </div>
     </main>
@@ -292,13 +292,13 @@ function FlowEditor({ initial, theme, onToggleTheme }: ThemeProps & { initial?: 
   }
 
   const starts: MenuOption[] = [
-    initial ? { label: 'Open my draft', href: APPLICATION_DESIGN_PATH } : { label: 'Checkout example', href: checkoutURL },
+    initial ? { label: 'Open my draft', icon: <Icon name="edit" />, href: APPLICATION_DESIGN_PATH } : { label: 'Checkout example', icon: <Icon name="examples" />, href: checkoutURL },
   ]
   const file: MenuOption[] = [
-    { label: 'Export the spec', description: 'Markdown', onClick: exportSpec, isDisabled: !nodes.length },
-    { label: 'Export an image', description: 'PNG', onClick: () => void exportImage(), isDisabled: !nodes.length },
+    { label: 'Export the spec', icon: <Icon name="report" />, description: 'Markdown', onClick: exportSpec, isDisabled: !nodes.length },
+    { label: 'Export an image', icon: <Icon name="image" />, description: 'PNG', onClick: () => void exportImage(), isDisabled: !nodes.length },
     { type: 'divider' },
-    { label: 'Clear the canvas', onClick: clearCanvas, isDisabled: !nodes.length, variant: 'destructive' },
+    { label: 'Clear the canvas', icon: <Icon name="trash" />, onClick: clearCanvas, isDisabled: !nodes.length, variant: 'destructive' },
   ]
   const panelTitle = active ? 'Walkthrough' : step ? 'Step' : transition ? 'Transition' : 'Details'
   const locked = { canUndo: false, canRedo: false, undo, redo } // the flow stays as it is during a walkthrough
@@ -376,12 +376,21 @@ function FlowEditor({ initial, theme, onToggleTheme }: ThemeProps & { initial?: 
               ))
               : <p className="field__hint">End of this path.</p>}
             <div className="flow-row">
-              <button className="btn" disabled={trail.length < 2} onClick={() => preview(trail[trail.length - 2], trail.slice(0, -2))}>Back</button>
-              <button className="btn" onClick={() => entry && preview(entry.id, [])}>Restart</button>
+              <IconButton look="raised" icon="back" label="Back" disabled={trail.length < 2} onClick={() => preview(trail[trail.length - 2], trail.slice(0, -2))} />
+              <IconButton look="raised" icon="reset" label="Restart" onClick={() => entry && preview(entry.id, [])} />
             </div>
           </div>
         ) : step ? (
           <div className="inspector">
+            <div className="flow-row" role="group" aria-label="Step actions">
+              <IconButton look="raised" icon="flag" label={entry?.id === step.id ? 'Starting step' : 'Set as starting step'} aria-pressed={entry?.id === step.id}
+                disabled={entry?.id === step.id} onClick={() => setEntryId(step.id)} />
+              <IconButton look="raised" icon="duplicate" label="Duplicate step" title="Duplicate step (Ctrl+D)" onClick={() => duplicateStep(step)} />
+              <IconButton look="raised" icon="trash" label={`Remove step ${step.data.title}`} onClick={() => {
+                if (step.id === entryId) setEntryId(undefined)
+                removeStep(step.id)
+              }} />
+            </div>
             <label className="field">
               <span className="field__label"><StepIcon kind={step.data.kind} size={20} /> Type of step</span>
               <select value={step.data.kind} onChange={(event) => {
@@ -409,9 +418,6 @@ function FlowEditor({ initial, theme, onToggleTheme }: ThemeProps & { initial?: 
               <textarea value={step.data.notes} maxLength={1000} rows={3}
                 onChange={(event) => updateStep({ notes: event.target.value })} />
             </label>
-            <button className="btn" disabled={entry?.id === step.id} onClick={() => setEntryId(step.id)}>
-              {entry?.id === step.id ? 'Starting step' : 'Set as starting step'}
-            </button>
             {edges.some((edge) => edge.source === step.id) && (
               <div className="field">
                 <span className="field__label">Transitions</span>
@@ -425,19 +431,17 @@ function FlowEditor({ initial, theme, onToggleTheme }: ThemeProps & { initial?: 
             <TransitionForm key={step.id} targets={nodes.filter((node) =>
               node.id !== step.id && !edges.some((edge) => edge.source === step.id && edge.target === node.id))}
               onConnect={(target, label) => connect({ source: step.id, target }, label)} />
-            <button className="btn" title="Duplicate (Ctrl+D)" onClick={() => duplicateStep(step)}>Duplicate step</button>
-            <button className="btn btn--quiet" onClick={() => {
-              if (step.id === entryId) setEntryId(undefined)
-              removeStep(step.id)
-            }}>Remove step {step.data.title}</button>
           </div>
         ) : transition ? (
           <div className="inspector">
             <h2 className="panel__title panel__title--wide">Transition</h2>
-            <label className="field">
-              <span className="field__label">Action label</span>
-              <input value={transition.label} maxLength={80} onChange={(event) => updateTransition(transition.id, { label: event.target.value })} />
-            </label>
+            <div className="field-row">
+              <label className="field">
+                <span className="field__label">Action label</span>
+                <input value={transition.label} maxLength={80} onChange={(event) => updateTransition(transition.id, { label: event.target.value })} />
+              </label>
+              <IconButton icon="trash" label="Remove transition" onClick={() => setEdges((current) => current.filter((edge) => edge.id !== transition.id))} />
+            </div>
             {(['source', 'target'] as const).map((end) => (
               <label key={end} className="field">
                 <span className="field__label">{end === 'source' ? 'From' : 'To'}</span>
@@ -453,7 +457,6 @@ function FlowEditor({ initial, theme, onToggleTheme }: ThemeProps & { initial?: 
               </label>
             ))}
             <p className="field__hint">You can also drag either end of the connection onto another step.</p>
-            <button className="btn btn--quiet" onClick={() => setEdges((current) => current.filter((edge) => edge.id !== transition.id))}>Remove transition</button>
           </div>
         ) : (
           <div className="inspector">
@@ -476,16 +479,14 @@ function FlowEditor({ initial, theme, onToggleTheme }: ThemeProps & { initial?: 
       </aside>
 
       <footer className="readouts flow-bar">
-        <button className={active ? 'btn' : 'btn btn--primary'} disabled={!entry}
+        <IconButton look={active ? 'raised' : 'primary'} icon={active ? 'stop' : 'play'} size={16} label={active ? 'Exit walkthrough' : 'Start walkthrough'} disabled={!entry}
           onClick={() => {
             if (active) {
               setTrail([])
               setSheet(null)
             } else if (entry) preview(entry.id, [])
-          }}>
-          {active ? 'Exit walkthrough' : <><Icon name="play" size={14} /> Start walkthrough</>}
-        </button>
-        <button className="btn" title="Arrange steps by their path from the start" disabled={!!active || nodes.length < 2} onClick={tidy}>Tidy</button>
+          }} />
+        <IconButton look="raised" icon="tidy" label="Tidy" title="Tidy: arrange steps by their path from the start" disabled={!!active || nodes.length < 2} onClick={tidy} />
         <p className="flow-bar__count">
           {nodes.length} {nodes.length === 1 ? 'step' : 'steps'}, {edges.length} {edges.length === 1 ? 'transition' : 'transitions'}
         </p>
@@ -570,11 +571,13 @@ function TransitionForm({ targets, onConnect }: {
           {targets.map((node) => <option key={node.id} value={node.id}>{node.data.title || 'Untitled step'}</option>)}
         </select>
       </label>
-      <label className="field">
-        <span className="field__label">Action label</span>
-        <input value={label} maxLength={80} placeholder="Continue" onChange={(event) => setLabel(event.target.value)} />
-      </label>
-      <button className="btn" type="submit" disabled={!validTarget}>Connect steps</button>
+      <div className="field-row">
+        <label className="field">
+          <span className="field__label">Action label</span>
+          <input value={label} maxLength={80} placeholder="Continue" onChange={(event) => setLabel(event.target.value)} />
+        </label>
+        <IconButton look="raised" type="submit" icon="add" label="Connect steps" disabled={!validTarget} />
+      </div>
     </form>
   )
 }

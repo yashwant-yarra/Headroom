@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Icon } from './icons'
 import { api, type Change, type Graph } from './sim'
 import { columnNames, parseMeasurements, type FitReport, type Measurement } from './measurements'
 import { fmt, ms } from './format'
@@ -124,7 +125,7 @@ function Result({ fit, rows, node, graph, labelOf, onApply }: {
             })}
           </ul>
           <button className="btn btn--primary" onClick={() => onApply(fit.settings.map((s) => ({ op: 'set_param', nodeId: s.node, field: s.field, value: s.value, kind: '', label: '', from: '', to: '' })))}>
-            Use these settings
+            <Icon name="check" size={16} /> Use these settings
           </button>
         </>
       ) : <p className="field__hint">The design already behaves like your results.</p>}

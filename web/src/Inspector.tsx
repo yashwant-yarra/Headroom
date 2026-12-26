@@ -5,7 +5,7 @@ import { listPrice, nodeCost } from './cost'
 import { providerOf, serviceById } from './services'
 import type { Catalog, NodeParams, NodeState, TimeSpent } from './sim'
 import { fmt, ms } from './format'
-import { Icon } from './icons'
+import { Icon, IconButton } from './icons'
 import { buffers, nodeHeat } from './load'
 import { Glyph } from './Plate'
 import { shareText, timeRows } from './timeSpent'
@@ -89,13 +89,15 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
   if (d.kind === 'group') {
     return (
       <div className="inspector">
-        <label className="field">
-          <span className="field__label"><Glyph kind="group" size={20} /> Group name</span>
-          <input value={d.label ?? ''} maxLength={64} onChange={(e) => onChange({ label: e.target.value })} />
-        </label>
+        <div className="field-row">
+          <label className="field">
+            <span className="field__label"><Glyph kind="group" size={20} /> Group name</span>
+            <input value={d.label ?? ''} maxLength={64} onChange={(e) => onChange({ label: e.target.value })} />
+          </label>
+          <IconButton icon="trash" label={`Remove group ${d.label}`} onClick={onDelete} />
+        </div>
         <p className="field__hint">Groups label part of the design, like a VPC or a region. Drag the box to move everything inside it, and drag its corners to resize it.</p>
         <GroupLatency onApply={onGroupLatency} />
-        <button className="btn btn--quiet" onClick={onDelete}>Remove group {d.label}</button>
       </div>
     )
   }
@@ -136,10 +138,13 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
 
   return (
     <div className="inspector">
-      <label className="field">
-        <span className="field__label"><Glyph kind={d.kind} size={20} /> Name</span>
-        <input value={d.label ?? ''} maxLength={64} onChange={(e) => onChange({ label: e.target.value })} />
-      </label>
+      <div className="field-row">
+        <label className="field">
+          <span className="field__label"><Glyph kind={d.kind} size={20} /> Name</span>
+          <input value={d.label ?? ''} maxLength={64} onChange={(e) => onChange({ label: e.target.value })} />
+        </label>
+        <IconButton icon="trash" label={`Remove ${d.label}`} onClick={onDelete} />
+      </div>
       {svc && (
         <p className="field__hint">
           {svc.label} on {providerOf(svc.id)?.name}, simulated as {catalog[d.kind].label}. The defaults are rough typical figures: set them to match your setup.
@@ -155,7 +160,7 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
             {links.map((link) => (
               <li key={link.id}>
                 <span>{labelOf(link.target)}</span>
-                <button type="button" className="btn btn--icon btn--bare" aria-label={`Disconnect ${labelOf(link.target)}`} onClick={() => onDisconnect(link)}><Icon name="close" size={14} /></button>
+                <IconButton icon="close" size={14} label={`Disconnect ${labelOf(link.target)}`} onClick={() => onDisconnect(link)} />
               </li>
             ))}
           </ul>
@@ -209,7 +214,6 @@ export function Inspector({ node, edge, live, time, labelOf, onHighlight, catalo
           <PriceFields node={d} onChange={onChange} />
         </More>
       )}
-      <button className="btn btn--quiet" onClick={onDelete}>Remove {d.label}</button>
     </div>
   )
 }
@@ -281,15 +285,17 @@ function GroupLatency({ onApply }: { onApply: (ms: number) => number }) {
   return (
     <fieldset className="inspector__group">
       <legend className="field__label">Region latency</legend>
-      <label className="field">
-        <span className="field__label">Connections leaving this group</span>
-        <input type="number" min={0} max={10000} step={5} value={ms} onChange={(e) => setMs(Math.min(10000, Math.max(0, Number(e.target.value) || 0)))} />
-        <span className="field__hint">ms of network time on each connection that crosses the box edge.</span>
-      </label>
-      <button className="btn" onClick={() => {
-        const n = onApply(ms)
-        setResult(n ? `Set ${ms} ms on ${n} connection${n === 1 ? '' : 's'}.` : 'No connections cross this box edge.')
-      }}>Apply to connections</button>
+      <div className="field-row">
+        <label className="field">
+          <span className="field__label">Connections leaving this group</span>
+          <input type="number" min={0} max={10000} step={5} value={ms} onChange={(e) => setMs(Math.min(10000, Math.max(0, Number(e.target.value) || 0)))} />
+        </label>
+        <IconButton icon="check" label="Apply to connections" look="raised" onClick={() => {
+          const n = onApply(ms)
+          setResult(n ? `Set ${ms} ms on ${n} connection${n === 1 ? '' : 's'}.` : 'No connections cross this box edge.')
+        }} />
+      </div>
+      <span className="field__hint">ms of network time on each connection that crosses the box edge.</span>
       {result && <p className="field__hint" role="status">{result}</p>}
     </fieldset>
   )

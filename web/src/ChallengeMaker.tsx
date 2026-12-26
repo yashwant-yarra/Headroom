@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Icon, IconButton } from './icons'
 import { challengeIssue } from './challengeRules'
 import { costOf, layouts, optionOf, sized, type Plan } from './cheapest'
 import { toGraph, type Design } from './design'
@@ -110,8 +111,8 @@ function Result({ made: { link, missed, searched, cheapest, possible }, limit, o
             : `${searched ? 'The search found no answer.' : 'The design is too large to search for an answer.'} Solve it yourself before you share it.`}
       </p>
       <div className="result__actions">
-        <button className="btn btn--primary" onClick={() => onCopy(link)}>Copy challenge link</button>
-        <a className="btn btn--quiet" href={link} target="_blank" rel="noopener">Try it in a new tab</a>
+        <IconButton look="primary" icon="link" label="Copy challenge link" onClick={() => onCopy(link)} />
+        <a className="btn btn--icon" href={link} target="_blank" rel="noopener" aria-label="Try it in a new tab" title="Try it in a new tab"><Icon name="external" /></a>
       </div>
     </section>
   )

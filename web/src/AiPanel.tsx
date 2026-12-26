@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Icon, IconButton } from './icons'
 import { api, ApiError, type Advice, type Change, type Graph, type Report, type SimState } from './sim'
 
 const KEY_STORE = 'headroom:anthropic-key'
@@ -73,7 +74,7 @@ export function AiPanel({ graph, graphKey, rps, live, report, labelOf, onHighlig
                 window.open(a.open(q), '_blank', 'noopener')
               }}
             >
-              Ask {a.name}
+              <Icon name="ask" size={16} /> Ask {a.name}
             </button>
           ))}
         </div>
@@ -83,7 +84,7 @@ export function AiPanel({ graph, graphKey, rps, live, report, labelOf, onHighlig
           <p className="field__hint">Add this address once. Custom connectors need a paid Claude or ChatGPT plan.</p>
           <div className="plan__address">
             <code>{connector}</code>
-            <button className="btn" onClick={() => void copy(connector, 'address')}>{copied === 'address' ? 'Copied' : 'Copy'}</button>
+            <IconButton look="raised" icon={copied === 'address' ? 'check' : 'copy'} label={copied === 'address' ? 'Copied' : 'Copy the address'} onClick={() => void copy(connector, 'address')} />
           </div>
           <ul className="plan__steps">
             {assistants.map((a) => <li key={a.name}>{a.setup}</li>)}
@@ -142,7 +143,7 @@ export function AiPanel({ graph, graphKey, rps, live, report, labelOf, onHighlig
                   if (onApply(f.changes)) setApplied(i)
                 }}
               >
-                {applied === i ? 'Applied' : 'Apply this fix'}
+                <Icon name="check" size={16} /> {applied === i ? 'Applied' : 'Apply this fix'}
               </button>
             </article>
           ))}

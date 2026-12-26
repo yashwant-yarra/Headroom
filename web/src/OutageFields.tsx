@@ -1,4 +1,5 @@
 import { DurationInput } from './DurationInput'
+import { IconButton } from './icons'
 import type { Outage } from './sim'
 import { MAX_OUTAGES, troubleOf, type Trouble } from './outages'
 
@@ -26,7 +27,7 @@ export function OutageFields({ outages, onChange, components, labelOf, durationS
         const trouble = troubleOf(o)
         return (
           <div key={i} className="outage" role="group" aria-label={`Failure ${i + 1}`}>
-            <div className="row3">
+            <div className="field-row">
               <label className="field">
                 <span className="field__label">Component</span>
                 <select value={o.node} onChange={(e) => set(i, { node: e.target.value })}>
@@ -41,6 +42,7 @@ export function OutageFields({ outages, onChange, components, labelOf, durationS
                   <option value="lost">Loses capacity</option>
                 </select>
               </label>
+              <IconButton icon="trash" label={`Remove failure ${i + 1}`} onClick={() => onChange(outages.filter((_, k) => k !== i))} />
             </div>
             <div className="row3">
               {trouble === 'slower' && (
@@ -58,15 +60,12 @@ export function OutageFields({ outages, onChange, components, labelOf, durationS
               <DurationInput label="Starts after" max={durationS} seconds={o.atS} onChange={(atS) => set(i, { atS })} />
               <DurationInput label="Lasts" min={1} max={durationS} seconds={o.forS} onChange={(forS) => set(i, { forS })} />
             </div>
-            <button type="button" className="btn btn--quiet" onClick={() => onChange(outages.filter((_, k) => k !== i))} aria-label={`Remove failure ${i + 1}`}>Remove</button>
           </div>
         )
       })}
       {outages.some((o) => o.atS >= durationS) && <p className="field__hint" role="status">Every failure has to start before the test ends.</p>}
       {outages.some((o) => troubleOf(o) === 'slower') && <p className="field__hint">A slowed component also serves fewer requests: each one keeps it busy for longer.</p>}
-      <button type="button" className="btn" onClick={add} disabled={!components.length || outages.length >= MAX_OUTAGES}>
-        {outages.length ? 'Add another failure' : 'Add a failure'}
-      </button>
+      <IconButton icon="add" label={outages.length ? 'Add another failure' : 'Add a failure'} look="raised" onClick={add} disabled={!components.length || outages.length >= MAX_OUTAGES} />
     </fieldset>
   )
 }

@@ -7,9 +7,11 @@ import (
 	"errors"
 	"io"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -76,11 +78,12 @@ func (s *server) routes(staticDir string) *http.ServeMux {
 		mux.Handle(m+" /mcp", limited)
 	}
 	serveWorkspace := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFile(w, r, filepath.Join(staticDir, "index.html"))
 	}
 	mux.HandleFunc("GET /system-design", serveWorkspace)
 	mux.HandleFunc("GET /application-design", serveWorkspace)
-	mux.Handle("GET /", gzipWasm(staticDir, http.FileServer(http.Dir(staticDir))))
+	mux.Handle("GET /", serveStatic(staticDir))
 	return mux
 }
 
@@ -193,30 +196,48 @@ func aiError(err error) (int, string) {
 	return http.StatusBadGateway, "The AI couldn't be reached. Try again in a moment."
 }
 
-// gzipWasm serves engine.wasm.gz (built in the Dockerfile) to browsers that accept gzip:
-// the engine is ~3 MB raw and ~1 MB gzipped, and Cloud Run doesn't compress responses.
-func gzipWasm(dir string, next http.Handler) http.Handler {
+// serveStatic serves the built app. Cloud Run doesn't compress responses, so web/scripts/compress.mjs
+// leaves a .br and a .gz copy beside each file that is worth compressing. Names under /assets/ change with
+// their contents, so browsers and the CDN can keep those files; everything else is checked on each visit.
+func serveStatic(dir string) http.Handler {
+	files := http.FileServer(http.Dir(dir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, ".wasm") {
+		urlPath := path.Clean("/" + r.URL.Path)
+		name := filepath.Join(dir, filepath.FromSlash(urlPath))
+		info, err := os.Stat(name)
+		if err != nil { // not found, which nothing should remember
+			files.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(urlPath, "/assets/") && !info.IsDir() {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		if _, err := os.Stat(name + ".gz"); err == nil {
 			w.Header().Add("Vary", "Accept-Encoding")
-			gz := filepath.Join(dir, filepath.Clean("/"+r.URL.Path)+".gz")
-			if acceptsGzip(strings.Join(r.Header.Values("Accept-Encoding"), ",")) {
-				if _, err := os.Stat(gz); err == nil {
-					w.Header().Set("Content-Encoding", "gzip")
-					w.Header().Set("Content-Type", "application/wasm")
-					http.ServeFile(w, r, gz)
+			accepted := strings.Join(r.Header.Values("Accept-Encoding"), ",")
+			for _, c := range []struct{ encoding, suffix string }{{"br", ".br"}, {"gzip", ".gz"}} {
+				if !accepts(accepted, c.encoding) {
+					continue
+				}
+				if _, err := os.Stat(name + c.suffix); err == nil {
+					w.Header().Set("Content-Encoding", c.encoding)
+					w.Header().Set("Content-Type", mime.TypeByExtension(filepath.Ext(name)))
+					http.ServeFile(w, r, name+c.suffix)
 					return
 				}
 			}
 		}
-		next.ServeHTTP(w, r)
+		files.ServeHTTP(w, r)
 	})
 }
 
-func acceptsGzip(header string) bool {
+// accepts reports whether an Accept-Encoding header allows an encoding.
+func accepts(header, want string) bool {
 	for token := range strings.SplitSeq(header, ",") {
 		encoding, params, _ := strings.Cut(token, ";")
-		if !strings.EqualFold(strings.TrimSpace(encoding), "gzip") {
+		if !strings.EqualFold(strings.TrimSpace(encoding), want) {
 			continue
 		}
 		if params == "" {

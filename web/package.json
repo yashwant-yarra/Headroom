@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "bash scripts/dev.sh",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/compress.mjs",
     "test": "node --test scripts/*.test.ts",
     "lint": "oxlint",
     "preview": "vite preview"

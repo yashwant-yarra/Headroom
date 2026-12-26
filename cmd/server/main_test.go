@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -142,28 +141,45 @@ func TestServesHomeAndWorkspaces(t *testing.T) {
 	}
 }
 
-func TestServesGzippedWasm(t *testing.T) {
+func TestServesCompressedFiles(t *testing.T) {
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "engine.wasm"), []byte("raw"), 0o644)
-	_ = os.WriteFile(filepath.Join(dir, "engine.wasm.gz"), []byte("gz"), 0o644)
-	s := &server{loadtests: newLimiter(1, 1)}
-	handler := s.routes(dir)
-	for _, tc := range []struct{ accept, body, enc string }{
-		{"gzip, br", "gz", "gzip"},
-		{"gzip;q=0.5", "gz", "gzip"},
-		{"gzip;q=0, br", "raw", ""},
-		{"", "raw", ""},
+	if err := os.Mkdir(filepath.Join(dir, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"index.html": "page", "logo.png": "picture",
+		"assets/engine-a1.wasm": "raw", "assets/engine-a1.wasm.gz": "gz", "assets/engine-a1.wasm.br": "br",
+		"assets/index-b2.js": "raw", "assets/index-b2.js.gz": "gz", "assets/index-b2.js.br": "br",
 	} {
-		req := httptest.NewRequest(http.MethodGet, "/engine.wasm", nil)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const kept, checked = "public, max-age=31536000, immutable", "no-cache"
+	handler := (&server{}).routes(dir)
+	for _, tc := range []struct {
+		path, accept, body, encoding, kind, cache, vary string
+		status                                          int
+	}{
+		{"/assets/engine-a1.wasm", "gzip, deflate, br, zstd", "br", "br", "application/wasm", kept, "Accept-Encoding", 200},
+		{"/assets/engine-a1.wasm", "gzip", "gz", "gzip", "application/wasm", kept, "Accept-Encoding", 200},
+		{"/assets/engine-a1.wasm", "gzip;q=0.5, br;q=0", "gz", "gzip", "application/wasm", kept, "Accept-Encoding", 200},
+		{"/assets/engine-a1.wasm", "gzip;q=0", "raw", "", "application/wasm", kept, "Accept-Encoding", 200},
+		{"/assets/engine-a1.wasm", "", "raw", "", "application/wasm", kept, "Accept-Encoding", 200},
+		{"/assets/index-b2.js", "br", "br", "br", "text/javascript; charset=utf-8", kept, "Accept-Encoding", 200},
+		{"/logo.png", "br", "picture", "", "image/png", checked, "", 200},
+		{"/", "br", "page", "", "text/html; charset=utf-8", checked, "", 200},
+		{"/system-design", "br", "page", "", "text/html; charset=utf-8", checked, "", 200},
+		{"/assets/index-old.js", "br", "404 page not found\n", "", "text/plain; charset=utf-8", "", "", 404},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
 		req.Header.Set("Accept-Encoding", tc.accept)
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, req)
-		resp := res.Result()
-		b, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if string(b) != tc.body || resp.Header.Get("Content-Encoding") != tc.enc || resp.Header.Get("Content-Type") != "application/wasm" ||
-			resp.Header.Get("Vary") != "Accept-Encoding" {
-			t.Fatalf("accept %q: body %q enc %q type %q", tc.accept, b, resp.Header.Get("Content-Encoding"), resp.Header.Get("Content-Type"))
+		h := res.Header()
+		if res.Code != tc.status || res.Body.String() != tc.body || h.Get("Content-Encoding") != tc.encoding ||
+			h.Get("Content-Type") != tc.kind || h.Get("Cache-Control") != tc.cache || h.Get("Vary") != tc.vary {
+			t.Errorf("%s accepting %q: %d %q, headers %v", tc.path, tc.accept, res.Code, res.Body.String(), h)
 		}
 	}
 }

@@ -2,7 +2,7 @@ import type { SimState } from './sim'
 import type { Slo } from './slo'
 import { Menu } from './EditorBar'
 import { fmt } from './format'
-import { Icon } from './icons'
+import { Icon, IconButton } from './icons'
 import { heat } from './load'
 import { useCompact } from './useCompact'
 
@@ -38,6 +38,7 @@ export function Readouts(props: {
   running: boolean
   toggle: () => void
   onReset: () => void
+  starting: boolean // the engine behind the live figures is still loading
   spiking: boolean
   spike: () => void
   cost: number
@@ -54,9 +55,7 @@ export function Readouts(props: {
   return (
     <footer className="readouts">
       <div className="traffic">
-        <button className="btn btn--icon btn--primary" onClick={props.toggle} aria-label={props.running ? 'Pause simulation' : 'Run simulation'}>
-          <Icon name={props.running ? 'pause' : 'play'} size={16} />
-        </button>
+        <IconButton look="primary" icon={props.running ? 'pause' : 'play'} size={16} label={props.running ? 'Pause simulation' : 'Run simulation'} onClick={props.toggle} />
         <label className="traffic__control">
           <span>Traffic</span>
           <input
@@ -70,12 +69,13 @@ export function Readouts(props: {
           />
           <output>{fmt(props.rps)} req/s</output>
         </label>
-        <button className={`btn${props.spiking ? ' btn--hot' : ''}`} onClick={props.spike} disabled={!props.hasComponents || props.spiking}>
-          {props.spiking ? 'Spiking' : 'Spike ×3'}
+        <button type="button" className={`btn${props.spiking ? ' btn--hot' : ''}`} title="Send three times the traffic for a few seconds"
+          aria-label={props.spiking ? 'Spiking' : 'Spike ×3'} onClick={props.spike} disabled={!props.hasComponents || props.spiking}>
+          <Icon name="spike" size={16} /> ×3
         </button>
         {compact ? (
           <Menu label="More simulation controls" icon="more" placement="above" hot={props.chaos > 0} items={[
-            { label: 'Reset live simulation', onClick: props.onReset, isDisabled: !props.hasComponents },
+            { label: 'Reset live simulation', icon: <Icon name="reset" />, onClick: props.onReset, isDisabled: !props.hasComponents },
             { type: 'section', title: 'Take a random component down now and then', items: chaosOptions.map(([seconds, label]) => (
               { label, onClick: () => props.setChaos(seconds), isDisabled: !props.hasComponents, endContent: props.chaos === seconds ? '✓' : undefined }
             )) },
@@ -88,7 +88,7 @@ export function Readouts(props: {
                 {chaosOptions.map(([seconds, label]) => <option key={seconds} value={seconds}>{label}</option>)}
               </select>
             </label>
-            <button type="button" className="btn btn--icon" aria-label="Reset live simulation" title="Reset live simulation" onClick={props.onReset} disabled={!props.hasComponents}><Icon name="reset" /></button>
+            <IconButton look="raised" icon="reset" label="Reset live simulation" onClick={props.onReset} disabled={!props.hasComponents} />
           </>
         )}
       </div>
@@ -96,7 +96,7 @@ export function Readouts(props: {
         <button type="button" className={`sign sign--${tightest ? heat(tightest.util) : 'calm'}`} onClick={props.onTightest} disabled={!tightest}
           title="The component closest to its limit. Select it.">
           <strong>{!tightest ? 'Headroom' : tightest.util >= 1 ? 'No headroom' : `${Math.floor((1 - tightest.util) * 100)}% headroom`}</strong>
-          <span>{tightest?.label ?? 'nothing to measure yet'}</span>
+          <span>{tightest?.label ?? (props.starting && props.hasComponents ? 'starting up…' : 'nothing measured yet')}</span>
         </button>
         <div className="meter">
           <span className="meter__label">Served</span>
